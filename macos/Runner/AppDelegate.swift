@@ -71,7 +71,6 @@ class AppDelegate: FlutterAppDelegate {
           result(FlutterMethodNotImplemented)
         }
       }
-    }
 
     restorePersistentDirectoryBookmark()
   }
