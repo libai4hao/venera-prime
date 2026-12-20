@@ -8,6 +8,8 @@
 
 Windows 上跑 `flutter test` 前先 `flutter build windows --debug`，并把 `build/windows/x64/runner/Debug` 加入 `PATH`；否则依赖 `zip_flutter`、`lodepng_flutter`、`rhttp`、`avif_native` 原生库的用例会因找不到 dll 失败。测试用临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir` 清理（Windows 句柄释放有延迟）。
 
+同步上游统一用 `tool/sync-upstream.ps1`：默认按最新 `v*` 标签锚定并 rebase；上游重写历史或标签与 master 脱节时用 `-TrackBranch -Merge`（直接以远端分支为目标，`merge --no-ff`，推送不强制）。冲突时脚本会打印冲突文件与 `git merge --abort` / `git rebase --abort`，同步前的 HEAD 保存在 `backup/master-pre-sync-*`（同日重名自动追加 `-2`、`-3`）。
+
 ## AI 参与披露
 
 AI 创建或代拟 PR、Issue、讨论、评论、评审或补丁时，必须主动在正文末尾注明实际使用的模型名称、可确认的版本和参与范围。即使由人代为发布，也要保留披露。使用多个模型时分别列明。不能只写工具名或“AI 辅助”。运行环境未提供精确型号时，如实写明已知信息和“具体型号未提供”，禁止猜测。纯人工贡献无需填写。

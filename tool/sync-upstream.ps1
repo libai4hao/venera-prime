@@ -17,7 +17,11 @@
 
     同步方式：
     - 默认 rebase（适合本地只有少量补丁提交）。
-    - -Merge 改为 merge（--no-ff），本地提交多到 rebase 不现实时使用；此时推送不强制。
+    - -Merge 改为 merge（--no-ff），本地提交多到 rebase 不现实时使用；此时推送不强制，
+      并在推送前检查 origin 是否领先，避免白跑 analyze 后被远端拒绝。
+    - 冲突时脚本打印冲突文件与放弃命令（git merge --abort / git rebase --abort），
+      仓库保持原状，同步前的 HEAD 已备份到 backup/master-pre-sync-* 分支。
+    - 备份分支重名时自动追加 -2、-3 后缀，同一天可以重复执行。
 
 .PARAMETER Tag
     目标上游版本标签，例如 v2.8.2。省略时取最新的 v* 标签。
@@ -32,7 +36,8 @@
     真正执行 rebase / 备份分支 / upstream 引用更新 / analyze。
 
 .PARAMETER Push
-    在 -Execute 成功之后强推分支（--force-with-lease=<branch>:<old sha>）。
+    -Execute 成功后推送分支。rebase 模式用 --force-with-lease=<branch>:<old sha>；
+    merge 模式用普通推送，并先校验 origin 没有本地缺失的提交。
 
 .PARAMETER SkipVerify
     -Execute 后不跑 flutter analyze。
@@ -101,6 +106,35 @@ function Test-Git {
     return ($LASTEXITCODE -eq 0)
 }
 
+# 执行可能产生冲突的同步动作，失败时打印冲突文件与放弃命令
+function Invoke-GitSync {
+    param([string[]]$ArgumentList, [string]$AbortCommand)
+    $output = & git @ArgumentList 2>&1
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        $conflicted = @(& git diff --name-only --diff-filter=U 2>$null)
+        Write-Host '    同步未完成，仓库可能停在冲突状态。' -ForegroundColor Red
+        if ($conflicted.Count -gt 0) {
+            Write-Host ('    冲突文件：' + ($conflicted -join ', ')) -ForegroundColor Yellow
+        }
+        Write-Host ("    解决冲突后 git add -A 并继续，或放弃本次同步：{0}" -f $AbortCommand) -ForegroundColor Yellow
+        throw ("git 失败 (exit {0}): git {1}`n{2}" -f $code, ($ArgumentList -join ' '), ($output | Out-String).Trim())
+    }
+    return $output
+}
+
+# 同一天重复执行时，给备份分支追加 -2、-3 后缀，避免重名中断
+function Resolve-BackupName {
+    param([string]$Base)
+    $candidate = $Base
+    $index = 2
+    while (Test-Git @('show-ref','--verify','--quiet',"refs/heads/$candidate")) {
+        $candidate = "$Base-$index"
+        $index++
+    }
+    return $candidate
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 
@@ -112,6 +146,10 @@ try {
     $currentBranch = @(Invoke-Git @('rev-parse','--abbrev-ref','HEAD'))[0]
     if ($currentBranch -ne $Branch) {
         throw ("当前分支是 '{0}'，同步要求 '{1}'。请先切换分支。" -f $currentBranch, $Branch)
+    }
+
+    if ($Tag -and $TrackBranch) {
+        throw '-Tag 与 -TrackBranch 互斥：-TrackBranch 完全忽略标签，不要同时给出'
     }
 
     Write-Step "拉取上游 $Remote（含标签）"
@@ -159,7 +197,8 @@ try {
             $allowed = @($FinalizeFiles.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
             $unexpected = @($changed | Where-Object {
                 $changedPath = $_
-                -not ($allowed | Where-Object { $changedPath -like $_ })
+                # -clike 保持大小写敏感，避免通配误放行大小写不同的路径
+                -not ($allowed | Where-Object { $changedPath -clike $_ })
             })
             if ($unexpected.Count -eq 0) {
                 $target = $remoteHead
@@ -176,16 +215,28 @@ try {
     $oldHead = @(Invoke-Git @('rev-parse',$Branch))[0]
     $stamp = (Get-Date -Format 'yyyy-MM-dd')
     $syncLabel = if ($TrackBranch) { "$Remote-$Branch" } else { $tagName }
-    $backupName = "backup/master-pre-sync-$syncLabel-$stamp"
+    $backupName = Resolve-BackupName "backup/master-pre-sync-$syncLabel-$stamp"
+    $pendingLabel = if ($Merge) { '本地待合并' } else { '本地待重放' }
 
     Write-Step '同步计划'
     Write-Host ("    目标提交   : {0}" -f $target)
-    Write-Host ("    本地待重放 : {0} 个提交" -f $replayCount)
+    Write-Host ("    {0} : {1} 个提交" -f $pendingLabel, $replayCount)
     Write-Host ("    推送前 HEAD: {0}" -f $oldHead)
     Write-Host ("    备份分支   : {0}" -f $backupName)
 
     $status = Invoke-Git @('status','--porcelain','--untracked-files=no')
     if ($status -and $status.Count -gt 0) { throw "工作区有未提交改动，先提交或 stash：`n$($status -join "`n")" }
+
+    # 普通推送（merge 模式）要求本地不落后于 origin，否则推送必被拒
+    if ($Push -and $Merge) {
+        $originHead = Invoke-Git @('rev-parse','--verify',"refs/remotes/origin/$Branch") -AllowFail
+        if ($originHead) {
+            $behind = [int](@(Invoke-Git @('rev-list','--count',"HEAD..origin/$Branch"))[0])
+            if ($behind -gt 0) {
+                throw ("origin/{0} 有 {1} 个本地没有的提交，普通推送会被拒。先 git pull --rebase origin {0}，或改用 -Merge 之外的重写流程。" -f $Branch, $behind)
+            }
+        }
+    }
 
     if (-not $Execute) {
         Write-Plan "git branch $backupName $oldHead"
@@ -205,21 +256,27 @@ try {
     Write-Step "创建备份分支 $backupName"
     Invoke-Git @('branch',$backupName,$oldHead) | Out-Null
 
-    if ($Merge) {
-        Write-Step "merge $target（--no-ff）"
-        Invoke-Git @('merge','--no-ff','--no-edit',$target) | Out-Null
-        $newHead = @(Invoke-Git @('rev-parse',$Branch))[0]
-        if ($newHead -eq $oldHead) {
-            Write-Host '    注意：merge 后 HEAD 未变化，目标可能已经包含在本地提交里' -ForegroundColor Yellow
+    try {
+        if ($Merge) {
+            Write-Step "merge $target（--no-ff）"
+            Invoke-GitSync @('merge','--no-ff','--no-edit',$target) 'git merge --abort' | Out-Null
+            $newHead = @(Invoke-Git @('rev-parse',$Branch))[0]
+            if ($newHead -eq $oldHead) {
+                Write-Host '    注意：merge 后 HEAD 未变化，目标可能已经包含在本地提交里' -ForegroundColor Yellow
+            }
+        }
+        else {
+            Write-Step "rebase 到 $target"
+            Invoke-GitSync @('rebase',$target) 'git rebase --abort' | Out-Null
+            $newHead = @(Invoke-Git @('rev-parse',$Branch))[0]
+            if ($newHead -eq $oldHead -and $replayCount -gt 0) {
+                Write-Host '    注意：rebase 后 HEAD 未变化，确认目标是否已经包含本地提交' -ForegroundColor Yellow
+            }
         }
     }
-    else {
-        Write-Step "rebase 到 $target"
-        Invoke-Git @('rebase',$target) | Out-Null
-        $newHead = @(Invoke-Git @('rev-parse',$Branch))[0]
-        if ($newHead -eq $oldHead -and $replayCount -gt 0) {
-            Write-Host '    注意：rebase 后 HEAD 未变化，确认目标是否已经包含本地提交' -ForegroundColor Yellow
-        }
+    catch {
+        Write-Host ("    同步前的 HEAD 已保存在 {0}（{1}）" -f $backupName, $oldHead.Substring(0,8)) -ForegroundColor Yellow
+        throw
     }
 
     Write-Step "更新 upstream 引用到 $target"
@@ -227,6 +284,10 @@ try {
 
     if (-not $SkipVerify) {
         Write-Step 'flutter analyze --no-pub'
+        $flutterVersion = @(& flutter --version 2>$null | Select-Object -First 1)
+        if ($flutterVersion.Count -gt 0 -and $flutterVersion[0]) {
+            Write-Host ("    {0}" -f $flutterVersion[0])
+        }
         & flutter analyze --no-pub
         if ($LASTEXITCODE -ne 0) { throw 'flutter analyze 失败，先修问题再推送' }
     }
