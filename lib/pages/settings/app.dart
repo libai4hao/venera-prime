@@ -109,15 +109,66 @@ class _AppSettingsState extends State<AppSettings> {
               return;
             }
             if (result == null) return;
+            String? missing;
+            try {
+              final old = LocalManager().directory;
+              if (!await old.exists()) {
+                if (!context.mounted) return;
+                final proceed = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(
+                      'Previous folder unavailable. Switch without moving files?'
+                          .tl,
+                    ),
+                    content: Text(old.path),
+                    actions: [
+                      for (final yes in [false, true])
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, yes),
+                          child: Text((yes ? 'Continue' : 'Cancel').tl),
+                        ),
+                    ],
+                  ),
+                );
+                if (proceed != true) return;
+                missing = old.path;
+              }
+            } catch (error) {
+              if (context.mounted) {
+                context.showMessage(message: error.toString());
+              }
+              return;
+            }
+            var cancelled = false;
             var loadingDialog = showLoadingDialog(
               App.rootContext,
-              barrierDismissible: false,
-              allowCancel: false,
+              allowBackground: true,
+              withProgress: true,
+              taskKey: 'storage-migration',
+              onCancel: result.startsWith('android://')
+                  ? () => cancelled = true
+                  : null,
               message: "Set New Storage Path".tl,
             );
             try {
               final res = await ImportComic.withLibraryLock(
-                () => LocalManager().changeStoragePath(result!),
+                () => LocalManager().changeStoragePath(
+                  result!,
+                  confirmedUnavailablePath: missing,
+                  isCancelled: () => cancelled,
+                  onProgress:
+                      (completedFiles, totalFiles, completedBytes, totalBytes) {
+                        if (totalFiles > 0) {
+                          loadingDialog.setProgress(
+                            completedFiles / totalFiles,
+                          );
+                          loadingDialog.setMessage(
+                            '${"Set New Storage Path".tl} ($completedFiles/$totalFiles · ${bytesToReadableString(completedBytes)}/${bytesToReadableString(totalBytes)})',
+                          );
+                        }
+                      },
+                ),
               );
               if (!res.success) {
                 loadingDialog.fail(res.errorMessage!);
@@ -159,12 +210,23 @@ class _AppSettingsState extends State<AppSettings> {
             final loading = showLoadingDialog(
               context,
               allowBackground: true,
+              withProgress: true,
               message: 'Refresh local library'.tl,
               onCancel: () => cancelled = true,
             );
             try {
               final result = await ImportComic.withLibraryLock(
-                () => LocalManager().refresh(isCanceled: () => cancelled),
+                () => LocalManager().refresh(
+                  isCanceled: () => cancelled,
+                  onProgress: (processed, total) {
+                    if (total > 0) {
+                      loading.setProgress(processed / total);
+                      loading.setMessage(
+                        '${"Refresh local library".tl} ($processed/$total)',
+                      );
+                    }
+                  },
+                ),
               );
               if (cancelled) return;
               final message = "Found @found comics, @missing missing".tlParams({
@@ -245,6 +307,25 @@ class _AppSettingsState extends State<AppSettings> {
               "Backups contain passwords, tokens and cookies. Store them securely and do not share them."
                   .tl,
           callback: () async {
+            final includeDownloads = await showDialog<bool>(
+              context: context,
+              builder: (context) => SimpleDialog(
+                title: Text('Export App Data'.tl),
+                children: [
+                  for (final include in [false, true])
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(context, include),
+                      child: Text(
+                        (include
+                                ? 'Include downloaded comics'
+                                : 'Accounts and settings only')
+                            .tl,
+                      ),
+                    ),
+                ],
+              ),
+            );
+            if (includeDownloads == null || !context.mounted) return;
             final controller = showLoadingDialog(
               context,
               allowCancel: false,
@@ -253,7 +334,9 @@ class _AppSettingsState extends State<AppSettings> {
             );
             File? file;
             try {
-              file = await exportAppData(false);
+              file = await ImportComic.withLibraryLock(
+                () => exportAppData(false, includeDownloads),
+              );
               await saveFile(filename: "data.venera", file: file);
             } catch (error) {
               controller.fail(error);
@@ -291,7 +374,9 @@ class _AppSettingsState extends State<AppSettings> {
               if (file.name.endsWith('picadata')) {
                 await importPicaData(cacheFile);
               } else {
-                skippedSources = await importAppData(cacheFile);
+                skippedSources = await ImportComic.withLibraryLock(
+                  () => importAppData(cacheFile),
+                );
               }
             } catch (error, stack) {
               controller.fail(error);

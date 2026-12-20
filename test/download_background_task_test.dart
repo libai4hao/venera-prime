@@ -1,9 +1,9 @@
+import 'package:path/path.dart' as paths;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as path_utils;
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/background_tasks.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
@@ -63,6 +63,18 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test(
+    'batch enqueue skips existing and repeated comics without reordering',
+    () async {
+      ImagesDownloadTask task(String id) =>
+          ImagesDownloadTask(source: source, comicId: id, comicTitle: id);
+      expect(manager.addTasks([task('a'), task('b'), task('a')]), 2);
+      expect(manager.addTasks([task('b'), task('c')]), 1);
+      expect(manager.downloadingTasks.map((task) => task.id), ['a', 'b', 'c']);
+      await source.started.future.timeout(const Duration(seconds: 3));
+    },
+  );
+
   for (final matched in [true, false]) {
     test(
       'restored cancel checks directory ownership (matched=$matched)',
@@ -118,10 +130,11 @@ void main() {
           comic: comic(),
           chapters: ['one'],
         ).toJson(),
-        'path': dir.path,
+        'path': '${dir.path}/.',
         'createdFiles': [added.path],
       })!;
       manager.downloadingTasks.add(task);
+      await expectLater(manager.deleteAbandonedDownload(dir), throwsStateError);
       expect(await manager.abandonedDownloads(), isEmpty);
       expect((await manager.refresh()).discovered, 0);
       task.cancel();
@@ -132,7 +145,10 @@ void main() {
       expect(old.readAsBytesSync(), [1]);
       expect(marker.existsSync(), true);
       expect(
-        path_utils.equals((await manager.abandonedDownloads()).single.path, dir.path),
+        paths.equals(
+          (await manager.abandonedDownloads()).single.path,
+          dir.path,
+        ),
         isTrue,
       );
       expect((await manager.refresh()).discovered, 0);

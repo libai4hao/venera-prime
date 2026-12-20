@@ -486,8 +486,8 @@ class ComicTile extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
                 child: Text(
                   comic.title.replaceAll('\n', '').displayText,
-                  maxLines: 1,
-                  overflow: TextOverflow.clip,
+                  maxLines: comic is FavoriteItem ? 2 : 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.w500),
                 ),
               ),
@@ -1063,7 +1063,7 @@ class _SliverGridComics extends StatelessWidget {
         );
         return itemWrapper?.call(comics[index], selectedTile) ?? selectedTile;
       }, childCount: comics.length),
-      gridDelegate: SliverGridDelegateWithComics(),
+      gridDelegate: SliverGridDelegateWithComics(extraBriefHeight: comics.isNotEmpty && comics.first is FavoriteItem ? MediaQuery.textScalerOf(context).scale(20) : 0),
     );
   }
 }
