@@ -1,31 +1,31 @@
 # Venera Prime — 上下文快照
 
-> 生成时间：2026-11-25 · 基于仓库 master 现状（已合入 upstream `056a419`，Venera Prime 2.8.1）
-> 前一版快照：2026-11-23（2.8.0 时代，见 git 历史）。本版随 up/master → master 合并（2.8.1 功能与发布恢复提交）更新，并复核、修复 fork 遗留问题。
+> 生成时间：2026-12-20 · 基于仓库 master 现状 `970e4b8`（Venera Prime 2.9.1+291，上游基线 `v2.8.5` / `up/master` `d119763`）
+> 前一版快照：2026-11-25（2.8.1 时代，见 git 历史 `e593c18`）。本版随 2.9.0 发布、上游 2.8.3–2.8.5 并入与 2.9.1 发布更新。
 
 ## 技术栈表
 
 | 类别 | 技术 | 关键证据 |
 |---|---|---|
-| 语言 / SDK | Dart `>=3.8.0 <4.0.0`，Flutter `3.41.4`（FVM 固定），版本 `2.8.1+281` | `pubspec.yaml`、`.fvmrc` |
+| 语言 / SDK | Dart `>=3.8.0 <4.0.0`，Flutter `3.41.4`（FVM 固定），版本 `2.9.1+291` | `pubspec.yaml`、`.fvmrc` |
 | 应用形态 | 跨平台漫画客户端：Android / iOS / Windows / macOS / Linux / Debian | `android/`、`ios/`、`windows/`、`macos/`、`linux/`、`debian/` |
-| UI | Flutter Material 3；`dynamic_color`、`flex_seed_scheme`、自建组件库 | `lib/main.dart`、`lib/components/` |
+| UI | Flutter Material；`dynamic_color`、`flex_seed_scheme`、自建组件库 | `lib/main.dart`、`lib/components/` |
 | 状态管理 | 无第三方状态库；全局单例 + `ChangeNotifier` + `ListenableBuilder` | `lib/foundation/app.dart`、`appdata.dart` |
-| 脚本引擎 | `flutter_qjs`（QuickJS 分支），启动注入 `assets/init.js` | `lib/foundation/js_engine.dart` |
-| HTTP | `dio` 为主，本地 vendored `rhttp` 作为原生客户端适配器（含连接/发送/接收空闲超时与取消处理）；`webdav_client`（带超时） | `lib/network/app_dio.dart`、`packages/rhttp/` |
+| 脚本引擎 | `flutter_qjs`（QuickJS 分支，固定提交 `8feae95`），启动注入 `assets/init.js` | `lib/foundation/js_engine.dart` |
+| HTTP | `dio ^5.9.2` 为主，本地 vendored `rhttp` 作为原生客户端适配器（含连接/发送/接收空闲超时与取消处理）；`webdav_client`（带超时） | `lib/network/app_dio.dart`、`packages/rhttp/` |
 | 本地存储 | `sqlite3` 多库分离 + JSON 文件（`appdata.json`、`implicitData.json`）；搜索历史新版条目含来源/筛选/页码 | `lib/foundation/*.dart`、`search_history.dart` |
 | Android SAF | 自研 `flutter_saf` 子包（path 依赖）：Kotlin 插件 + C++ `pathwrapper.cpp` + Dart `AndroidFile/AndroidDirectory`，descriptor 经 `SAFTaskWorker` 串行化、`Finalizer` 释放 | `packages/flutter_saf/` |
-| 压缩 / 文档 | `archive`、`zip_flutter`、本地 vendored `flutter_7zip`；CBZ / EPUB / PDF 解析；解压有 canonicalize 目标、符号链接拒绝、大小/条目上限、流式 CRC 与原生写出边界防护 | `lib/utils/cbz.dart`、`epub.dart`、`archive_security.dart`、`packages/flutter_7zip/` |
-| 图片 | `photo_view`、自定义 `ImageProvider` 链；AVIF 由 `avif_native` FFI 解码 | `lib/foundation/image_provider/`、`packages/avif_native/` |
-| 安全 / 平台 | `crypto`、`pointycastle`、`local_auth`、`flutter_saf` | `pubspec.yaml` |
-| 测试 | `flutter_test` 单元/组件测试（`test/` 105 个文件，含 `test/native/saf_file_io_test.cpp`）+ `integration_test/` 设备集成测试（17 个） | `test/`、`integration_test/` |
-| CI / 发布 | GitHub Actions 六平台矩阵、版本校验、Release、AltStore 更新；新增手动触发的 `dispatch-release.yml` | `.github/workflows/main.yml`、`dispatch-release.yml`、`tool/` |
+| 压缩 / 文档 | `archive`、`zip_flutter`、本地 vendored `flutter_7zip`（固定上游提交 `b333447` 并加边界校验）；CBZ / EPUB / PDF 解析；解压有 canonicalize 目标、符号链接拒绝、大小/条目上限、流式 CRC 与原生写出边界防护；导出备份可选包含应用管理的下载漫画 | `lib/utils/cbz.dart`、`epub.dart`、`archive_security.dart`、`download_backup.dart`、`packages/flutter_7zip/` |
+| 图片 | `photo_view`、自定义 `ImageProvider` 链；AVIF 由 `avif_native` FFI 解码，超长图解码有尺寸上限 | `lib/foundation/image_provider/`、`packages/avif_native/` |
+| 安全 / 平台 | `crypto`、`pointycastle`、`local_auth`、`flutter_saf`；iOS/macOS 接管目录保存 security-scoped bookmark | `pubspec.yaml`、`macos/Runner/AppDelegate.swift` |
+| 测试 | `flutter_test` 单元/组件测试 `test/` 123 个 Dart 文件（含 `test/support/` 12 个）+ `test/native/saf_file_io_test.cpp`；设备集成测试 `integration_test/` 22 个文件 | `test/`、`integration_test/` |
+| CI / 发布 | GitHub Actions 六平台矩阵、版本校验、Release、AltStore 更新；手动触发的 `dispatch-release.yml`；actions 统一为 Node.js 24 运行时版本（`checkout@v7`、`upload-artifact@v7`、`download-artifact@v8`、`setup-java@v6`、`action-gh-release@v3`） | `.github/workflows/main.yml`、`dispatch-release.yml`、`tool/` |
 
 ## 架构描述（3 句）
 
 1. 这是一个本地优先的 Flutter 漫画客户端：`MaterialApp` 只挂载 `MainPage`，通过 `App` 持有的 root/main 双 Navigator 和 `context.to()` 扩展做栈式导航，`pages/` 负责界面、`components/` 提供通用控件、`foundation/` 承载领域逻辑与持久化。
-2. 核心是「JS 漫画源运行时」：`ComicSourceParser` 把用户提供的 JS 源解析为 `ComicSource` 与 Dart 闭包，闭包经 `JsEngine.runCode` 调用 QuickJS 中的 `ComicSource.sources.<key>`，JS 再用 `sendMessage` 回调 Dart 实现的 `_http` / `html` / `cookie` / `convert` 等原生能力，结果映射为 `Comic`、`ComicDetails` 模型。
-3. 所有外部操作统一返回 `Res<T>` 并写 `Log`；设置与搜索历史落 JSON（新版历史含来源/筛选/页码，可与旧版关键词模式切换），历史、收藏、本地库（含虚拟分类 `local_library.dart`）、稍后再读、阅读统计各自独立 SQLite，网络默认走 Dio（可切换 rhttp / dart:io，带分阶段超时），失败时回退并以用户可读文案呈现；Android 上 SAF 路径经 `IOOverrides` 映射为 `flutter_saf` 的 `AndroidFile`。
+2. 核心是「JS 漫画源运行时」：`ComicSourceParser` 把用户提供的 JS 源解析为 `ComicSource` 与 Dart 闭包，闭包经 `JsEngine.runCode` 调用 QuickJS 中的 `ComicSource.sources.<key>`，JS 再用 `sendMessage` 回调 Dart 实现的 `_http` / `html` / `cookie` / `convert` 等原生能力，结果映射为 `Comic`、`ComicDetails` 模型；漫画源管理支持批量勾选检测（`source_check.dart`）。
+3. 所有外部操作统一返回 `Res<T>` 并写 `Log`；设置与搜索历史落 JSON（新版历史含来源/筛选/页码，可与旧版关键词模式切换），历史、收藏、本地库（含虚拟分类 `local_library.dart`）、稍后再读、阅读统计各自独立 SQLite；本地库支持接管旧目录、空目录复制迁移与重复副本处理；网络默认走 Dio（可切换 rhttp / dart:io，带分阶段超时），失败时回退并以用户可读文案呈现；Android 上 SAF 路径经 `IOOverrides` 映射为 `flutter_saf` 的 `AndroidFile`。
 
 ## 关键文件地图
 
@@ -35,7 +35,7 @@
 | `lib/main.dart` | 进程入口：`--headless` 分流、初始化、`MaterialApp`、主题、鉴权、启动期项目提示与后台任务 Overlay |
 | `lib/init.dart` | 启动编排：核心存储、CookieJar、数据库组件、JS 运行时、漫画源、更新检查 |
 | `lib/headless.dart` | 无界面模式入口（后台任务/同步场景） |
-| `lib/foundation/app.dart` | 全局单例 `App`：数据路径、双 Navigator Key、各 Manager 实例 |
+| `lib/foundation/app.dart` | 全局单例 `App`：数据路径、双 Navigator Key、各 Manager 实例、运行时版本号 |
 | `lib/foundation/appdata.dart` | `settings`/`searchHistory` 的 JSON 持久化、sanitize、同步字段过滤、搜索进度 flush |
 | `lib/foundation/search_history.dart` | 搜索历史条目模型：关键词/源/筛选/页码/schema，新版与旧版关键词模式并存 |
 | `lib/foundation/context.dart` | `context.to()` / `pop()` / `toReplacement()` 导航扩展 |
@@ -47,44 +47,58 @@
 | `lib/network/app_dio.dart` | `AppDio`（Dio + rhttp 适配）、连接/发送/接收空闲超时、敏感信息脱敏日志、HTTP 错误文案 |
 | `lib/foundation/history.dart` | 历史 SQLite（`history.db`）建表、迁移、查询与写入 |
 | `lib/foundation/favorites.dart` | 本地收藏 SQLite（`local_favorite.db`，按文件夹动态建表） |
-| `lib/foundation/local.dart` | 本地漫画与下载管理（本地库 SQLite）、存储路径迁移/采纳已有目录、metadata 回填 |
+| `lib/foundation/local.dart` | 本地漫画与下载管理（本地库 SQLite）、存储路径迁移/原地接管（`changeStoragePath` / `adoptExistingPath`）、重复副本模型、metadata 回填 |
 | `lib/foundation/local_library.dart` | 本地库虚拟分类（`local_folders` / `local_placement` 表）：分类不移动实际文件 |
+| `lib/foundation/chapter_trim.dart` | 按漫画（source + comic key）记录首尾跳过页数，`apply()` 计算可见页与偏移，供阅读器使用 |
 | `lib/foundation/read_later.dart` / `reading_statistics.dart` | 稍后再读 / 阅读统计 SQLite |
 | `lib/utils/data_sync.dart` | WebDAV 与备份导入导出、跨设备同步（按修订号选备份、超时与批处理触发） |
+| `lib/utils/download_backup.dart` | 导出备份时打包应用管理的下载漫画（`downloads/` 单独计数、解压后释放条目） |
 | `lib/pages/main_page.dart` | 主界面：Home / Favorites / Explore / Categories 四页与侧栏动作 |
 | `lib/pages/search_page.dart` | 搜索入口与新旧搜索记录切换，跳转 `SearchResultPage` 或聚合搜索 |
+| `lib/pages/aggregated_search_page.dart` | 聚合搜索：`aggregateSelection()` 合并已启用源与用户保存的自选源 |
 | `lib/pages/search_result_page.dart` | 搜索分页列表，绑定 `source.searchPageData.loadPage/loadNext`，退出时同步进度 |
 | `lib/components/search_results_list.dart` | 搜索专用分页列表组件：页码恢复、游标源逐页补齐、页间分隔与页码标注 |
 | `lib/utils/search_options.dart` | 搜索选项 schema 快照与白名单校验（选项变更回退第 1 页） |
 | `lib/components/comic.dart` | 漫画卡片/网格/列表通用组件，点击进入 `ComicPage` |
 | `lib/pages/comic_details_page/comic_page.dart` | 详情页：`loadComicInfo`、章节、收藏、评论、进入阅读器 |
-| `lib/pages/reader/reader.dart` | 阅读器：分页、手势、预载，节流写回历史；连续/瀑布流/双页模式 |
+| `lib/pages/comic_details_page/actions.dart` | 详情页动作：含下载选章窗口的长按拖选与边缘自动滚动 |
+| `lib/pages/reader/reader.dart` | 阅读器：分页、手势、预载，节流写回历史；连续/瀑布流/双页模式；应用 `chapter_trim` |
 | `lib/pages/reader/waterfall.dart` | 瀑布流跨章节连续阅读（`_WaterfallMode`，`part of reader.dart`） |
 | `lib/utils/reader_spread_geometry.dart` | 双页排版几何：宽图判定、统一页高、封面/尾页空位预留 |
 | `lib/utils/reader_page_layout.dart` | 阅读页排版（单页/双页/连续，配对与聚焦） |
 | `lib/utils/chapter_title_sort.dart` | 章节名混合排序：中英文前缀、中文/全角数字、小数话号统一比较 |
-| `lib/pages/local_comics_page.dart` | 本地漫画列表：体积/来源显示、虚拟分类、批量操作、多选 |
+| `lib/pages/local_comics_page.dart` | 本地漫画列表：作者/语言/章节数/页数信息行、体积/来源页脚、虚拟分类、批量操作、多选 |
+| `lib/pages/local_restore_conflicts_page.dart` | 接管/迁移后列出新旧根同名目录（重复副本），可删除或改名为 `原名 (old copy)` |
+| `lib/pages/source_check.dart` | 单个与批量漫画源检测对话框（样例章节与图片，可中途停止） |
+| `lib/pages/history_page.dart` | 历史记录列表：多选后批量下载（先经历史与本地收藏夹去重） |
 | `lib/pages/project_notice.dart` | 首次确认的项目说明（`ProjectNoticeReceipt` 独立存储，不入 appdata/备份） |
 | `lib/foundation/comic_type.dart` | `ComicType`（local / 网络源 key），参与模型身份判定 |
 | `packages/avif_native/` | AVIF 解码 FFI 子包（C shim、Android `.so`、CMake 构建） |
 | `packages/flutter_saf/` | Android SAF 存储访问子包：Kotlin `FlutterSafPlugin` + C++ `pathwrapper.cpp` + Dart `AndroidFile/AndroidDirectory`（stat、字节与文本 IO、真实文档 ID） |
 | `packages/flutter_7zip/` | 从上游固定提交 vendored 的 7z FFI 插件；本地补丁校验解码块边界与文件写入结果 |
+| `tool/sync-upstream.ps1` | 上游同步：默认 dry-run，`-Execute` 备份分支 + rebase/merge + 移动 `upstream` + analyze；`-TrackBranch -Merge` 用于上游历史重写 |
+| `tool/release.ps1` | 发布助手：默认 dry-run，`-Execute` 提交版本文件、打 `mX.Y.Z` 标签、推送并调度 `dispatch-release.yml` |
+| `tool/check_version.py` / `check_release_identity.py` | 版本（含 `m` 前缀）与提交身份校验 |
 | `.github/workflows/main.yml` | 六平台构建、版本校验、发布与 AltStore 更新 |
 | `.github/workflows/dispatch-release.yml` | 手动触发（workflow_dispatch）的发布流程 |
 | `doc/release-policy.md` | 发布流程与版本约束（`AGENTS.md` 强制先读） |
-| `doc/CODE_REVIEW-2026-11-23-merge-upstream.md` | 本次合并（`04ff270..120b046`）的两轴评审记录 |
+| `doc/release-2.9.1.md` | 当前版本发布说明（基线 `v2.8.5` / `d119763`） |
+| `doc/CODE_REVIEW-2026-11-23-merge-upstream.md` | 2.8.1 合并的两轴评审记录（历史） |
 
 ## 5 条最关键编码约定
 
 1. **命名与文件组织**：文件 `snake_case`、类 `PascalCase`、全局单例小写（`App`、`appdata`）；大模块用 `part` / `part of` 拆分（`comic_source.dart` 拆出 models/parser/types 等，`reader.dart` 拆出 waterfall 等）。UI 文案一律 `"Text".tl` 或 `"… @x".tlParams({...})`，新增文案同步 `assets/translation.json`。
 2. **错误处理**：跨层返回 `Res<T>`（`Res.error(...)`），不以异常穿透 UI；底层 `try/catch` 后调用 `Log.error("Tag", message, "$e\n$s")`；可重试初始化统一用 `Init` mixin 的 `ensureInit()`；数据库损坏时先重命名为 `.corrupt.<timestamp>` 再重建。
 3. **导航**：不使用命名路由；页面通过构造函数接收参数，统一 `context.to(() => Page())`、`App.rootContext.to()`、`toReplacement()`；全局只维护 root/main 两个 `NavigatorState` Key。
-4. **状态与持久化**：单例 + `ChangeNotifier` + `ListenableBuilder`，不引入第三方状态管理；设置存 JSON（写前 sanitize、`atomicWriteString` 原子落盘），业务数据各自独立 SQLite 文件，原生 sqlite 句柄不跨 isolate 共享。
-5. **测试与提交**：单元/组件测试放 `test/<feature>_test.dart`（105 个），设备级流程放 `integration_test/`（17 个），测试用临时目录 + `addTearDown` 自清理；提交信息为英文祈使句，部分带 `feat:` / `fix:` / `ci:` 前缀；发布相关改动必须先读 `doc/release-policy.md`，不得擅自升版或改动既有 Release。
+4. **状态与持久化**：单例 + `ChangeNotifier` + `ListenableBuilder`，不引入第三方状态管理；设置存 JSON（写前 sanitize、`atomicWriteString` 原子落盘），业务数据各自独立 SQLite 文件，原生 sqlite 句柄不跨 isolate 共享。新增 SQLite 列走增量迁移（如本地库 `language` / `page_count`），旧数据首开时回填。
+5. **测试与提交**：单元/组件测试放 `test/<feature>_test.dart`（123 个 Dart 文件），设备级流程放 `integration_test/`（22 个文件），临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir`；提交信息为英文祈使句，发布相关改动必须先读 `doc/release-policy.md`，不得擅自升版或改动既有 Release。PowerShell 脚本（`tool/*.ps1`）需同时兼容 5.1 与 7，默认 dry-run、显式 `-Execute` 才执行。
 
-## 已知风险指针（2026-11-25 复核）
+## 已知风险指针（2026-12-20 复核）
 
-- 上游 2.8.1 已补齐 SAF stat/文本 IO、真实文档 ID 与写入结果校验；本轮补充了字面管道符文件名回归，但真机 DocumentsProvider 场景仍需按 `AGENTS.md` 的独立测试包流程验证。
-- 本地库多选身份、全量刷新通知与体积缓存，搜索游标恢复/空页继续/进度落盘，以及阅读页越界映射均已修复并补回归测试。
-- ZIP/7z 解压已增加声明大小、CRC、条目总量和原生写出边界校验；Windows 7z 插件单独构建与原生有效/伪造夹具检查通过，完整 Windows 应用构建仍受既有 `rhttp/ring` 编译失败阻断。
-- 历史问题与复核结论见 `doc/CODE_REVIEW-2026-11-23-merge-upstream.md`；未执行的真机与第三方源验证不得表述为通过。
+- **上游同步现状**：`up/master` = `d119763`（`v2.8.5` 后 3 个文档提交），已是 `master` 祖先；上游无更新提交。本地 `upstream` 分支停在旧位置 `4ca4561`（2.8.2 时代上游，落后 master 52 个提交），已被 `master` 包含但不再指向最新上游。
+- **标签冲突**：本地 `v2.8.0`–`v2.8.2` 标签与上游同名标签指向不同提交，`git fetch up --tags --prune` 会被拒绝；`tool/sync-upstream.ps1` 的 `-Execute` 会因此失败，需先与上游标签对齐或改用不拉标签的方式。
+- **历史形态**：因早期多次 rebase，master 相对 `up/master` 多出 1163 个提交（含等价重放提交），首次同步会提示「本地待重放 1167 个提交」；后续同步应走 `-TrackBranch -Merge`，不要用默认 rebase。
+- **旧分支堆积**：4 个本地 `feat/*` 分支（`adopt-restore`、`local-metadata`、`security-scoped`、`storage-migration`）改动已进入 master，分支本身落后约 54 个提交，可清理；`origin` 上还留有未合并的旧分支（`docs/agent-onboarding` 含 `tool/source_identity.dart` 等未入 master 的内容，`CC_vibe_coding`、`feat/dsh_vibe_coding` 为更早迭代）。
+- **验证边界**：Windows 全量 `flutter test` 在 2.9.1 记录为 421 通过 / 18 跳过 / 0 失败，但前提是先 `flutter build windows --debug` 并把 `build/windows/x64/runner/Debug` 加入 `PATH`；六平台发布构建、Android SAF 真机读写与迁移、iOS/macOS 书签重启恢复、覆盖升级安装及第三方真实源均未在本地验证，不得表述为通过。
+- **签名材料位置**：`android/venera-release.jks`、`android/key.properties` 位于仓库目录内（已被 `.gitignore` 忽略、未入库），注意勿误提交或复制到别处。
+- 历史问题与复核结论见 `doc/CODE_REVIEW-2026-11-23-merge-upstream.md` 与各 `doc/release-*.md`。
