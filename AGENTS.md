@@ -6,6 +6,8 @@
 
 真机集成测试必须先预构建独立测试包，并用 `aapt dump badging` 核实缓存的 `build/app/outputs/flutter-apk/app-debug.apk` 包名为 `com.github.wgh136.venera.prime.integrationtest`，再执行 `flutter test integration_test/... -d ...`。仅在 Gradle 中设置独立 applicationId 不够：Flutter 可能先读取旧 APK 的正式包名，测试结束后误卸载正式应用。不得在缓存包名未核实的情况下执行；测试前后核对正式包安装状态。
 
+Windows 上跑 `flutter test` 前先 `flutter build windows --debug`，并把 `build/windows/x64/runner/Debug` 加入 `PATH`；否则依赖 `zip_flutter`、`lodepng_flutter`、`rhttp`、`avif_native` 原生库的用例会因找不到 dll 失败。测试用临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir` 清理（Windows 句柄释放有延迟）。
+
 ## AI 参与披露
 
 AI 创建或代拟 PR、Issue、讨论、评论、评审或补丁时，必须主动在正文末尾注明实际使用的模型名称、可确认的版本和参与范围。即使由人代为发布，也要保留披露。使用多个模型时分别列明。不能只写工具名或“AI 辅助”。运行环境未提供精确型号时，如实写明已知信息和“具体型号未提供”，禁止猜测。纯人工贡献无需填写。

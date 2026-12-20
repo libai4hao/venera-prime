@@ -9,9 +9,15 @@
 
     目标提交的选取规则：
     - 默认取最新 v* 标签；若标签之后还有提交，只有这些提交只触及 $FinalizeFiles
-      （上游发布收尾文件，默认 alt_store.json）时才把 $Remote/master 作为目标，
-      否则停在标签上并给出提示。
+      （上游发布收尾文件，默认 alt_store.json，支持 * 通配）时才把 $Remote/$Branch
+      作为目标，否则停在标签上并给出提示。
     - -Tag 可显式指定某个 tag。
+    - -TrackBranch 直接以 $Remote/$Branch 为目标，完全不看标签。上游重写过历史、
+      标签与 master 脱节时用这个。
+
+    同步方式：
+    - 默认 rebase（适合本地只有少量补丁提交）。
+    - -Merge 改为 merge（--no-ff），本地提交多到 rebase 不现实时使用；此时推送不强制。
 
 .PARAMETER Tag
     目标上游版本标签，例如 v2.8.2。省略时取最新的 v* 标签。
@@ -32,7 +38,14 @@
     -Execute 后不跑 flutter analyze。
 
 .PARAMETER FinalizeFiles
-    允许出现在标签与远端 master 之间的"发布收尾"文件清单（逗号分隔），默认 alt_store.json。
+    允许出现在标签与远端 master 之间的"发布收尾"文件清单（逗号分隔，支持 * 通配），
+    默认 alt_store.json。
+
+.PARAMETER TrackBranch
+    直接以 $Remote/$Branch 为目标，跳过标签锚定与收尾文件检查。
+
+.PARAMETER Merge
+    用 merge --no-ff 代替 rebase；-Push 时改为普通推送，不再 --force-with-lease。
 
 .EXAMPLE
     .\tool\sync-upstream.ps1
@@ -46,6 +59,10 @@
     .\tool\sync-upstream.ps1 -Tag v2.8.2 -Execute -Push
     指定 tag 同步并强推。
 
+.EXAMPLE
+    .\tool\sync-upstream.ps1 -TrackBranch -Merge -Execute -Push
+    上游历史被重写后，直接合入 up/master 并普通推送。
+
 .NOTES
     需同时兼容 PowerShell 5.1 与 PowerShell 7。
 #>
@@ -57,6 +74,8 @@ param(
     [switch]$Execute,
     [switch]$Push,
     [switch]$SkipVerify,
+    [switch]$TrackBranch,
+    [switch]$Merge,
     [string]$FinalizeFiles = 'alt_store.json'
 )
 
@@ -101,8 +120,17 @@ try {
     }
     else { Write-Plan "git fetch $Remote --tags --prune" }
 
+    $remoteHead = Invoke-Git @('rev-parse',"--verify","refs/remotes/$Remote/$Branch") -AllowFail
+    if (-not $remoteHead) { throw ("找不到 refs/remotes/{0}/{1}" -f $Remote, $Branch) }
+    $remoteHead = @($remoteHead)[0]
+
     # 解析目标提交
-    if ($Tag) {
+    if ($TrackBranch) {
+        $tagName = $Branch
+        $tagSha = $remoteHead
+        Write-Step ("按分支同步 {0}/{1} = {2}（跳过标签锚定）" -f $Remote, $Branch, $tagSha.Substring(0,8))
+    }
+    elseif ($Tag) {
         $tagName = $Tag
         $tagRef = "refs/tags/$Tag"
         $tagSha = Invoke-Git @('rev-parse','--verify',$tagRef) -AllowFail
@@ -116,11 +144,9 @@ try {
         $tagSha = @(Invoke-Git @('rev-list','-n','1',$tagName))[0]
     }
 
-    $remoteHead = Invoke-Git @('rev-parse',"--verify","refs/remotes/$Remote/$Branch") -AllowFail
-    if (-not $remoteHead) { throw ("找不到 refs/remotes/{0}/{1}" -f $Remote, $Branch) }
-    $remoteHead = @($remoteHead)[0]
-
-    Write-Step ("上游标签 {0} = {1}" -f $tagName, $tagSha.Substring(0,8))
+    if (-not $TrackBranch) {
+        Write-Step ("上游标签 {0} = {1}" -f $tagName, $tagSha.Substring(0,8))
+    }
 
     $target = $tagSha
     $finalizeCommits = @()
@@ -131,7 +157,10 @@ try {
         else {
             $changed = @(Invoke-Git @('log','--format=','--name-only',"$tagSha..$remoteHead") | Where-Object { $_ -and $_.Trim() })
             $allowed = @($FinalizeFiles.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-            $unexpected = @($changed | Where-Object { $allowed -notcontains $_ })
+            $unexpected = @($changed | Where-Object {
+                $changedPath = $_
+                -not ($allowed | Where-Object { $changedPath -like $_ })
+            })
             if ($unexpected.Count -eq 0) {
                 $target = $remoteHead
                 $finalizeCommits = @(Invoke-Git @('log','--oneline',"$tagSha..$remoteHead"))
@@ -146,7 +175,8 @@ try {
     $replayCount = [int](@(Invoke-Git @('rev-list','--count',"$target..$Branch"))[0])
     $oldHead = @(Invoke-Git @('rev-parse',$Branch))[0]
     $stamp = (Get-Date -Format 'yyyy-MM-dd')
-    $backupName = "backup/master-pre-sync-$tagName-$stamp"
+    $syncLabel = if ($TrackBranch) { "$Remote-$Branch" } else { $tagName }
+    $backupName = "backup/master-pre-sync-$syncLabel-$stamp"
 
     Write-Step '同步计划'
     Write-Host ("    目标提交   : {0}" -f $target)
@@ -159,10 +189,14 @@ try {
 
     if (-not $Execute) {
         Write-Plan "git branch $backupName $oldHead"
-        Write-Plan "git rebase $target"
+        if ($Merge) { Write-Plan "git merge --no-ff --no-edit $target" }
+        else { Write-Plan "git rebase $target" }
         Write-Plan "git branch -f upstream $target"
         Write-Plan 'flutter analyze --no-pub'
-        Write-Plan ("git push --force-with-lease={0}:{1} origin {0}" -f $Branch, $oldHead)
+        if ($Push) {
+            if ($Merge) { Write-Plan ("git push origin {0}" -f $Branch) }
+            else { Write-Plan ("git push --force-with-lease={0}:{1} origin {0}" -f $Branch, $oldHead) }
+        }
         Write-Host ''
         Write-Host '以上为 dry-run。确认无误后加 -Execute 真正执行。' -ForegroundColor Yellow
         return
@@ -171,11 +205,21 @@ try {
     Write-Step "创建备份分支 $backupName"
     Invoke-Git @('branch',$backupName,$oldHead) | Out-Null
 
-    Write-Step "rebase 到 $target"
-    Invoke-Git @('rebase',$target) | Out-Null
-    $newHead = @(Invoke-Git @('rev-parse',$Branch))[0]
-    if ($newHead -eq $oldHead -and $replayCount -gt 0) {
-        Write-Host '    注意：rebase 后 HEAD 未变化，确认目标是否已经包含本地提交' -ForegroundColor Yellow
+    if ($Merge) {
+        Write-Step "merge $target（--no-ff）"
+        Invoke-Git @('merge','--no-ff','--no-edit',$target) | Out-Null
+        $newHead = @(Invoke-Git @('rev-parse',$Branch))[0]
+        if ($newHead -eq $oldHead) {
+            Write-Host '    注意：merge 后 HEAD 未变化，目标可能已经包含在本地提交里' -ForegroundColor Yellow
+        }
+    }
+    else {
+        Write-Step "rebase 到 $target"
+        Invoke-Git @('rebase',$target) | Out-Null
+        $newHead = @(Invoke-Git @('rev-parse',$Branch))[0]
+        if ($newHead -eq $oldHead -and $replayCount -gt 0) {
+            Write-Host '    注意：rebase 后 HEAD 未变化，确认目标是否已经包含本地提交' -ForegroundColor Yellow
+        }
     }
 
     Write-Step "更新 upstream 引用到 $target"
@@ -188,13 +232,24 @@ try {
     }
 
     if ($Push) {
-        Write-Step "强推 $Branch（--force-with-lease）"
-        Invoke-Git @('push',("--force-with-lease={0}:{1}" -f $Branch, $oldHead),'origin',("refs/heads/{0}:refs/heads/{0}" -f $Branch)) | Out-Null
+        if ($Merge) {
+            Write-Step "推送 $Branch（普通推送）"
+            Invoke-Git @('push','origin',("refs/heads/{0}:refs/heads/{0}" -f $Branch)) | Out-Null
+        }
+        else {
+            Write-Step "强推 $Branch（--force-with-lease）"
+            Invoke-Git @('push',("--force-with-lease={0}:{1}" -f $Branch, $oldHead),'origin',("refs/heads/{0}:refs/heads/{0}" -f $Branch)) | Out-Null
+        }
     }
     else {
         Write-Host ''
         Write-Host '未推送。确认后手动执行：' -ForegroundColor Yellow
-        Write-Host ("    git push --force-with-lease={0}:{1} origin {0}" -f $Branch, $oldHead) -ForegroundColor Yellow
+        if ($Merge) {
+            Write-Host ("    git push origin {0}" -f $Branch) -ForegroundColor Yellow
+        }
+        else {
+            Write-Host ("    git push --force-with-lease={0}:{1} origin {0}" -f $Branch, $oldHead) -ForegroundColor Yellow
+        }
     }
 
     Write-Step '完成'

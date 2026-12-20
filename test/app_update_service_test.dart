@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as paths;
 import 'package:venera/foundation/app_update.dart';
 import 'package:venera/foundation/app_update_service.dart';
 import 'package:venera/foundation/background_tasks.dart';
@@ -334,7 +335,12 @@ void main() {
         expect(downloader.calls, 1);
         expect(validations, 2);
         expect(installs, 0);
-        expect(restored.readyFile!.path, initial.readyFile!.path);
+        // The fake downloader renames with "/" separators; compare canonical
+        // paths so the assertion also holds on Windows.
+        expect(
+          paths.normalize(restored.readyFile!.path),
+          paths.normalize(initial.readyFile!.path),
+        );
       } finally {
         restoredTasks.dispose();
       }

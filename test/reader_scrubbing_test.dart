@@ -14,6 +14,8 @@ import 'package:venera/foundation/local.dart';
 import 'package:venera/pages/reader/reader.dart';
 import 'package:venera/utils/translations.dart';
 
+import 'support/temp_cleanup.dart';
+
 void main() {
   testWidgets(
     'continuous reader remains scrollable after repeated scrubbing and margin drags',
@@ -156,7 +158,7 @@ void main() {
       local.close();
       LocalFavoritesManager().close();
       HistoryManager().close();
-      await tester.runAsync(() => root.delete(recursive: true));
+      await tester.runAsync(() => deleteTempDir(root));
     },
   );
 }

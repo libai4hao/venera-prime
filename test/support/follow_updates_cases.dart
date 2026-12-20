@@ -23,6 +23,8 @@ import 'package:venera/pages/follow_updates_page.dart';
 import 'package:venera/utils/translations.dart';
 import 'package:venera/utils/data_sync.dart';
 
+import 'temp_cleanup.dart';
+
 class _Source implements ComicSource {
   @override
   final String key;
@@ -142,7 +144,9 @@ void registerFollowUpdatesTests() {
     HistoryManager().close();
     LocalManager().close();
     appdata.restoreMemorySnapshot(snapshot);
-    await tester.runAsync(() => root.delete(recursive: true));
+    // Windows 上文件句柄释放有延迟，删除临时目录时重试；仍被占用就留给系统清理，
+    // 不让清理动作把用例判成失败。
+    await tester.runAsync(() => deleteTempDir(root));
   }
 
   Future<UpdateProgress> check(

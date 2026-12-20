@@ -41,7 +41,7 @@
 
 - `flutter analyze --no-pub`：无问题。
 - 定向回归：`local_refresh_test`、`local_storage_migration_test`、`download_background_task_test`、`release_workflow_test` 全部通过。
-- Windows 全量 `flutter test`：396 项通过、18 项跳过、25 项失败。失败项均为宿主机环境类（`zip_flutter` / `lodepng_flutter` / `rhttp` 原生库未为宿主构建、测试内路径分隔符断言、临时目录被占用），相关文件本次合并未改动；未逐项与合并前基线对照，失败集合不视为本次引入。
+- Windows 全量 `flutter test`：421 项通过、18 项跳过、0 项失败。此前记录的环境类失败已收敛：测试内的路径分隔符断言改为跨平台比较；临时目录删除改为可重试、被占用时跳过清理；本机先 `flutter build windows --debug`，把 `build/windows/x64/runner/Debug` 加入 `PATH` 后 `zip_flutter` / `lodepng_flutter` / `rhttp` / `avif_native` 原生库可正常加载；Windows 上 `WebViewEnvironment.create` 失败时不再让 WebView 页面整体走错误分支。
 - 未执行：六平台发布构建、Android SAF 真机读写与迁移、iOS / macOS 书签重启恢复、覆盖升级安装，以及第三方漫画源的真实网络验证。
 
 AI 模型：豆包（Doubao，具体版本未提供）｜参与范围：上游合并、冲突解决、测试验证与发布说明

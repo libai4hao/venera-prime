@@ -47,6 +47,9 @@ Future<void> _waitForContinuousImages(WidgetTester tester) async {
   );
 }
 
+/// Reader image paths use the host separator; assertions compare with "/".
+String normalized(String path) => path.replaceAll(r'\', '/');
+
 void main() {
   testWidgets(
     'waterfall prepends without jumping and scrolls both directions across chapters',
@@ -223,7 +226,7 @@ void main() {
       reader.refreshTrim();
       await settle();
       await settle();
-      expect(reader.images.single, endsWith('/2.png'));
+      expect(normalized(reader.images.single), endsWith('/2.png'));
       expect(reader.history.maxPage, 2);
       final trimmed = tester.widget<ScrollablePositionedList>(
         find.byType(ScrollablePositionedList),
@@ -231,7 +234,7 @@ void main() {
       expect(trimmed.itemCount, 6);
       trimmed.itemScrollController!.jumpTo(index: 4);
       await settle();
-      expect(reader.images.single, endsWith('/2.png'));
+      expect(normalized(reader.images.single), endsWith('/2.png'));
       appdata.settings['comicPageSkips'] = <String, dynamic>{};
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(

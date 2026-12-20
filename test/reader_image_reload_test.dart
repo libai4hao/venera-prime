@@ -9,6 +9,8 @@ import 'package:venera/foundation/image_provider/reader_image.dart';
 import 'package:venera/network/images.dart';
 import 'package:venera/pages/reader/reader.dart';
 
+import 'support/temp_cleanup.dart';
+
 void main() {
   testWidgets('reload of a resized reader image replaces its disk cache', (
     tester,
@@ -93,7 +95,8 @@ void main() {
         ImageDownloader.cancelAllLoadingImages();
         await server.close(force: true);
         CacheManager.instance = null;
-        await root.delete(recursive: true);
+        // Windows keeps the cache file handle briefly after close.
+        await deleteTempDir(root);
       });
     }
   });

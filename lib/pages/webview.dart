@@ -118,11 +118,19 @@ class _AppWebviewState extends State<AppWebview> {
     if (!App.isWindows) {
       return true;
     }
-    AppWebview.webViewEnvironment = await WebViewEnvironment.create(
-      settings: WebViewEnvironmentSettings(
-        userDataFolder: "${App.dataPath}\\webview",
-      ),
-    );
+    try {
+      AppWebview.webViewEnvironment = await WebViewEnvironment.create(
+        settings: WebViewEnvironmentSettings(
+          userDataFolder: "${App.dataPath}\\webview",
+        ),
+      );
+    } catch (e, s) {
+      // Without the desktop WebView2 runtime the environment cannot be
+      // created; keep the page usable instead of replacing it with an error.
+      AppWebview.webViewEnvironment = null;
+      Log.warning("WebView", "Failed to create webview environment: $e");
+      Log.error("WebView", e, s);
+    }
     return true;
   }
 

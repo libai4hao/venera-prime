@@ -8,6 +8,8 @@ import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/cache_manager.dart';
 import 'package:venera/network/images.dart';
 
+import 'support/temp_cleanup.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -35,7 +37,7 @@ void main() {
       expect(events.single.imageBytes, imageBytes);
     } finally {
       CacheManager.instance = null;
-      await root.delete(recursive: true);
+      await deleteTempDir(root);
     }
   });
   test('refresh ignores a late response from the invalidated request', () async {
@@ -84,7 +86,7 @@ void main() {
       await subscription.cancel();
       await server.close(force: true);
       CacheManager.instance = null;
-      await root.delete(recursive: true);
+      await deleteTempDir(root);
     }
   });
 }

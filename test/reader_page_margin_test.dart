@@ -21,6 +21,7 @@ import 'package:venera/utils/reader_appearance.dart';
 import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/translations.dart';
 
+import 'support/temp_cleanup.dart';
 import 'support/test_translations.dart';
 
 class _NoDataSync extends Fake implements DataSync {
@@ -160,7 +161,7 @@ Future<dynamic> openReader(
       local.close();
       LocalFavoritesManager().close();
       HistoryManager().close();
-      await root.delete(recursive: true);
+      await deleteTempDir(root);
     });
     for (final entry in previous.entries) {
       appdata.settings[entry.key] = entry.value;
@@ -470,6 +471,13 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 2));
       await settle(tester);
+      // 设置写盘是真实 I/O：收尾多等几轮，避免写盘防抖计时器残留到用例结束
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 120)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
     },
   );
 
