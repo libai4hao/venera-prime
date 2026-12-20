@@ -71,7 +71,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       notes: ${{ steps.version.outputs.notes }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag || github.ref }}
       - name: Verify automated release identity
@@ -94,7 +94,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
@@ -139,7 +139,7 @@ jobs:
 
       # Step 4: Attach and upload artifacts (optional)
       - name: Upload DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos_build
           path: result/
@@ -150,7 +150,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
@@ -169,7 +169,7 @@ jobs:
           APP_VERSION=$(grep "version:" pubspec.yaml | cut -d':' -f2 | tr -d ' ')
           mkdir -p result
           mv build/ios/iphoneos/venera-prime-ios.ipa result/venera-prime-ios-$APP_VERSION.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios_build
           path: result/
@@ -186,7 +186,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/system-images /opt/ghc /usr/local/share/boost
           df -h /
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: subosito/flutter-action@v2
         with:
@@ -194,7 +194,7 @@ jobs:
           flutter-version-file: pubspec.yaml
           architecture: x64
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: "oracle"
           java-version: "17"
@@ -241,7 +241,7 @@ jobs:
         run: flutter build apk --release
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android_build
           path: build/app/outputs/apk/release
@@ -252,7 +252,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: install dependencies
         run: | 
           choco install yq unzip -y --no-progress
@@ -268,7 +268,7 @@ jobs:
         run: |
           flutter pub get
           python windows/build.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows_build
           path: build/windows/Venera-*
@@ -279,7 +279,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
@@ -301,15 +301,15 @@ jobs:
         run: |
           sudo apt-get install -y libfuse2
           bash tool/build_appimage.sh x86_64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: appimage_build
           path: build/linux/appimage/Venera-Prime-*.AppImage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deb_build
           path: build/linux/x64/release/debian
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arch_build
           path: build/linux/arch/
@@ -320,7 +320,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Flutter for ARM64
         run: |
           git clone --depth 1 --branch 3.41.4 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -340,11 +340,11 @@ jobs:
         run: |
           sudo apt-get install -y libfuse2
           bash tool/build_appimage.sh aarch64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: appimage_arm64_build
           path: build/linux/appimage/Venera-Prime-*.AppImage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deb_arm64_build
           path: build/linux/x64/release/debian # This is a bug related to flutter_to_debian, but it's not a big deal.
@@ -359,7 +359,7 @@ jobs:
         run: |
           echo '::error::One or more platform builds failed or were canceled. No release will be published.'
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.release_tag || github.ref }}
       - name: Verify existing tag and all six source builds
@@ -386,14 +386,14 @@ jobs:
             ["Build_MacOS", "Build_IOS", "Build_Android", "Build_Windows", "Build_Linux", "Build_Linux_ARM64"] |
             all(.[]; . as $name | $ok | index($name) != null)
           ' "$RUNNER_TEMP/source-jobs.json" > /dev/null
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.publish_build_run_id || github.run_id }}
           pattern: "*_build"
           merge-multiple: true
           path: outputs
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.Validate_Version.outputs.tag }}
           target_commitish: ${{ github.sha }}
@@ -416,7 +416,7 @@ jobs:
     needs: [Validate_Version, Release]
     if: ${{ always() && needs.Release.result == 'success' && needs.Validate_Version.result == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
       - name: Update AltStore feed from published release
