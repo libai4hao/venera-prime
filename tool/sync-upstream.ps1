@@ -4,8 +4,8 @@
 
 .DESCRIPTION
     默认只做只读检查并打印计划（dry-run），不改动仓库。
-    dry-run 会用只读试合并（git merge-tree --write-tree）预估与目标提交的冲突文件。
-    加 -Execute 才会创建备份分支、执行 rebase、移动 upstream 分支、跑 analyze。
+    dry-run 会用试合并（git merge-tree --write-tree，不改工作区与索引）预估与目标提交的冲突文件。
+    加 -Execute 才会创建备份分支、执行 rebase / merge、移动 upstream 分支、跑 analyze。
     加 -Push 才会在 rebase 成功后强推（使用 --force-with-lease，带上推送前记录的旧 SHA）。
 
     目标提交的选取规则：
@@ -136,8 +136,8 @@ function Resolve-BackupName {
     return $candidate
 }
 
-# 只读试合并，预估把目标提交并入当前分支时的冲突；依赖 git merge-tree --write-tree（git 2.38+）
-# rebase 模式会逐个重放本地提交，实际冲突可能多于该预检，结果仅供参考
+# 试合并预估把目标提交并入当前分支时的冲突（不改工作区与索引）；依赖 git merge-tree --write-tree（git 2.38+）
+# 注意：会在对象库写入临时树对象；rebase 模式逐个重放本地提交，实际冲突可能多于该预检，结果仅供参考
 function Get-MergePreview {
     param([string]$Target)
     $output = @(& git merge-tree --write-tree --name-only --no-messages $Branch $Target 2>$null)
@@ -252,10 +252,10 @@ try {
         }
     }
 
-    Write-Step '合并冲突预检（只读试合并）'
+    Write-Step '合并冲突预检（试合并，不改工作区）'
     $preview = Get-MergePreview $target
     if (-not $preview.Supported) {
-        Write-Host '    当前 git 不支持 merge-tree --write-tree，跳过冲突预检' -ForegroundColor DarkYellow
+        Write-Host '    冲突预检不可用（需要 git 2.38+ 的 merge-tree --write-tree，或试合并失败），跳过' -ForegroundColor DarkYellow
     }
     elseif ($preview.Clean) {
         Write-Host '    预计无冲突' -ForegroundColor Green
