@@ -76,7 +76,7 @@
 | `packages/avif_native/` | AVIF 解码 FFI 子包（C shim、Android `.so`、CMake 构建） |
 | `packages/flutter_saf/` | Android SAF 存储访问子包：Kotlin `FlutterSafPlugin` + C++ `pathwrapper.cpp` + Dart `AndroidFile/AndroidDirectory`（stat、字节与文本 IO、真实文档 ID） |
 | `packages/flutter_7zip/` | 从上游固定提交 vendored 的 7z FFI 插件；本地补丁校验解码块边界与文件写入结果 |
-| `tool/sync-upstream.ps1` | 上游同步：默认 dry-run，`-Execute` 备份分支 + rebase/merge + 移动 `upstream` + analyze；`-TrackBranch -Merge` 用于上游历史重写 |
+| `tool/sync-upstream.ps1` | 上游同步：默认 dry-run（含 `git merge-tree --write-tree` 只读冲突预检），`-Execute` 备份分支 + rebase/merge + 移动 `upstream` + analyze；`-TrackBranch -Merge` 用于上游历史重写 |
 | `tool/release.ps1` | 发布助手：默认 dry-run，`-Execute` 提交版本文件、打 `mX.Y.Z` 标签、推送并调度 `dispatch-release.yml` |
 | `tool/check_version.py` / `check_release_identity.py` | 版本（含 `m` 前缀）与提交身份校验 |
 | `.github/workflows/main.yml` | 六平台构建、版本校验、发布与 AltStore 更新 |
@@ -95,10 +95,10 @@
 
 ## 已知风险指针（2026-12-20 复核）
 
-- **上游同步现状**：`up/master` = `d119763`（`v2.8.5` 后 3 个文档提交），已是 `master` 祖先；上游无更新提交。本地 `upstream` 分支停在旧位置 `4ca4561`（2.8.2 时代上游，落后 master 52 个提交），已被 `master` 包含但不再指向最新上游。
-- **标签冲突**：本地 `v2.8.0`–`v2.8.2` 标签与上游同名标签指向不同提交，`git fetch up --tags --prune` 会被拒绝；`tool/sync-upstream.ps1` 的 `-Execute` 会因此失败，需先与上游标签对齐或改用不拉标签的方式。
-- **历史形态**：因早期多次 rebase，master 相对 `up/master` 多出 1163 个提交（含等价重放提交），首次同步会提示「本地待重放 1167 个提交」；后续同步应走 `-TrackBranch -Merge`，不要用默认 rebase。
-- **旧分支堆积**：4 个本地 `feat/*` 分支（`adopt-restore`、`local-metadata`、`security-scoped`、`storage-migration`）改动已进入 master，分支本身落后约 54 个提交，可清理；`origin` 上还留有未合并的旧分支（`docs/agent-onboarding` 含 `tool/source_identity.dart` 等未入 master 的内容，`CC_vibe_coding`、`feat/dsh_vibe_coding` 为更早迭代）。
+- **上游同步现状**：`up/master` = `d119763`（`v2.8.5` 后 3 个文档提交），已是 `master` 祖先；上游暂无更新提交。本地 `upstream` 分支已对齐到 `up/master`，`v2.8.0`–`v2.8.5` 标签已与上游一致（v2.8.0–v2.8.2 上游原版属于 2.8.3 前重写历史，不在 master 祖先链上属正常）。
+- **同步方式**：以后同步上游统一用 `tool/sync-upstream.ps1 -TrackBranch -Merge -Execute`（默认 rebase 模式对上千个本地提交不现实）；dry-run 会用 `git merge-tree --write-tree` 只读预检冲突文件。上游若再次重写历史，先看 `git merge-base master up/master` 是否回退，冲突失控时改为把 fork 差异整理成小补丁栈重放到新历史上。
+- **历史形态**：因早期多次 rebase，master 相对 `up/master` 多出 1163 个提交（含等价重放提交），同步计划会显示「本地待合并 1100+ 个提交」；这只是统计口径，实际以 merge-base 之后的 delta 为准。
+- **旧分支清理**：原 4 个本地 `feat/*` 与 6 个远端旧分支已删除；`origin/CC_vibe_coding`、`origin/docs/agent-onboarding` 的提交已转存为 `archive/CC_vibe_coding`、`archive/docs-agent-onboarding` 标签后删分支。
 - **验证边界**：Windows 全量 `flutter test` 在 2.9.1 记录为 421 通过 / 18 跳过 / 0 失败，但前提是先 `flutter build windows --debug` 并把 `build/windows/x64/runner/Debug` 加入 `PATH`；六平台发布构建、Android SAF 真机读写与迁移、iOS/macOS 书签重启恢复、覆盖升级安装及第三方真实源均未在本地验证，不得表述为通过。
 - **签名材料位置**：`android/venera-release.jks`、`android/key.properties` 位于仓库目录内（已被 `.gitignore` 忽略、未入库），注意勿误提交或复制到别处。
 - 历史问题与复核结论见 `doc/CODE_REVIEW-2026-11-23-merge-upstream.md` 与各 `doc/release-*.md`。

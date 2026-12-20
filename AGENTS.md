@@ -8,7 +8,7 @@
 
 Windows 上跑 `flutter test` 前先 `flutter build windows --debug`，并把 `build/windows/x64/runner/Debug` 加入 `PATH`；否则依赖 `zip_flutter`、`lodepng_flutter`、`rhttp`、`avif_native` 原生库的用例会因找不到 dll 失败。测试用临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir` 清理（Windows 句柄释放有延迟）。
 
-同步上游统一用 `tool/sync-upstream.ps1`：默认按最新 `v*` 标签锚定并 rebase；上游重写历史或标签与 master 脱节时用 `-TrackBranch -Merge`（直接以远端分支为目标，`merge --no-ff`，推送不强制）。冲突时脚本会打印冲突文件与 `git merge --abort` / `git rebase --abort`，同步前的 HEAD 保存在 `backup/master-pre-sync-*`（同日重名自动追加 `-2`、`-3`）。
+同步上游统一用 `tool/sync-upstream.ps1`：默认按最新 `v*` 标签锚定并 rebase；dry-run 会用只读试合并（`git merge-tree --write-tree`）预估冲突文件；上游重写历史或标签与 master 脱节时用 `-TrackBranch -Merge`（直接以远端分支为目标，`merge --no-ff`，推送不强制）。冲突时脚本会打印冲突文件与 `git merge --abort` / `git rebase --abort`，同步前的 HEAD 保存在 `backup/master-pre-sync-*`（同日重名自动追加 `-2`、`-3`）。
 
 ## AI 参与披露
 

@@ -4,6 +4,7 @@
 
 .DESCRIPTION
     默认只做只读检查并打印计划（dry-run），不改动仓库。
+    dry-run 会用只读试合并（git merge-tree --write-tree）预估与目标提交的冲突文件。
     加 -Execute 才会创建备份分支、执行 rebase、移动 upstream 分支、跑 analyze。
     加 -Push 才会在 rebase 成功后强推（使用 --force-with-lease，带上推送前记录的旧 SHA）。
 
@@ -135,6 +136,19 @@ function Resolve-BackupName {
     return $candidate
 }
 
+# 只读试合并，预估把目标提交并入当前分支时的冲突；依赖 git merge-tree --write-tree（git 2.38+）
+# rebase 模式会逐个重放本地提交，实际冲突可能多于该预检，结果仅供参考
+function Get-MergePreview {
+    param([string]$Target)
+    $output = @(& git merge-tree --write-tree --name-only --no-messages $Branch $Target 2>$null)
+    $code = $LASTEXITCODE
+    if ($code -eq 0) { return @{ Supported = $true; Clean = $true; Files = @() } }
+    if ($code -ne 1) { return @{ Supported = $false; Clean = $false; Files = @() } }
+    # 输出第一行是合并结果树 ID，其后每行一个冲突路径；过滤个别旧版本仍混入的提示行
+    $files = @($output | Select-Object -Skip 1 | Where-Object { $_ -and $_.Trim() -and $_ -notmatch '^(Auto-merging|CONFLICT|warning:|hint:|error:)' })
+    return @{ Supported = $true; Clean = $false; Files = $files }
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 
@@ -236,6 +250,23 @@ try {
                 throw ("origin/{0} 有 {1} 个本地没有的提交，普通推送会被拒。先 git pull --rebase origin {0}，或改用 -Merge 之外的重写流程。" -f $Branch, $behind)
             }
         }
+    }
+
+    Write-Step '合并冲突预检（只读试合并）'
+    $preview = Get-MergePreview $target
+    if (-not $preview.Supported) {
+        Write-Host '    当前 git 不支持 merge-tree --write-tree，跳过冲突预检' -ForegroundColor DarkYellow
+    }
+    elseif ($preview.Clean) {
+        Write-Host '    预计无冲突' -ForegroundColor Green
+    }
+    else {
+        Write-Host ("    预计冲突 {0} 个文件：" -f $preview.Files.Count) -ForegroundColor Yellow
+        foreach ($f in ($preview.Files | Select-Object -First 10)) { Write-Host ("      {0}" -f $f) -ForegroundColor Yellow }
+        if ($preview.Files.Count -gt 10) { Write-Host ("      … 其余 {0} 个" -f ($preview.Files.Count - 10)) -ForegroundColor Yellow }
+    }
+    if (-not $Merge) {
+        Write-Host '    注：rebase 模式逐个重放本地提交，实际冲突可能多于该预检' -ForegroundColor DarkGray
     }
 
     if (-not $Execute) {
