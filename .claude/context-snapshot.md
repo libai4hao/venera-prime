@@ -77,6 +77,7 @@
 | `packages/flutter_saf/` | Android SAF 存储访问子包：Kotlin `FlutterSafPlugin` + C++ `pathwrapper.cpp` + Dart `AndroidFile/AndroidDirectory`（stat、字节与文本 IO、真实文档 ID） |
 | `packages/flutter_7zip/` | 从上游固定提交 vendored 的 7z FFI 插件；本地补丁校验解码块边界与文件写入结果 |
 | `tool/sync-upstream.ps1` | 上游同步：默认 dry-run（含 `git merge-tree --write-tree` 不改工作区的冲突预检），`-Execute` 备份分支 + rebase/merge + 移动 `upstream` + analyze；`-TrackBranch -Merge` 用于上游历史重写 |
+| `tool/test_sync_upstream.ps1` | `sync-upstream.ps1` 回归脚本：临时仓库验证冲突预检（冲突/干净两场景）与 `-Execute` 冲突诊断，pwsh 7 与 5.1 均可运行 |
 | `tool/release.ps1` | 发布助手：默认 dry-run，`-Execute` 提交版本文件、打 `mX.Y.Z` 标签、推送并调度 `dispatch-release.yml` |
 | `tool/check_version.py` / `check_release_identity.py` | 版本（含 `m` 前缀）与提交身份校验 |
 | `.github/workflows/main.yml` | 六平台构建、版本校验、发布与 AltStore 更新 |

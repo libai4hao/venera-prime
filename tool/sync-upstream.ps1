@@ -139,8 +139,8 @@ function Resolve-BackupName {
 # 试合并预估把目标提交并入当前分支时的冲突（不改工作区与索引）；依赖 git merge-tree --write-tree（git 2.38+）
 # 注意：会在对象库写入临时树对象；rebase 模式逐个重放本地提交，实际冲突可能多于该预检，结果仅供参考
 function Get-MergePreview {
-    param([string]$Target)
-    $output = @(& git merge-tree --write-tree --name-only --no-messages $Branch $Target 2>$null)
+    param([string]$BranchName, [string]$Target)
+    $output = @(& git merge-tree --write-tree --name-only --no-messages $BranchName $Target 2>$null)
     $code = $LASTEXITCODE
     if ($code -eq 0) { return @{ Supported = $true; Clean = $true; Files = @() } }
     if ($code -ne 1) { return @{ Supported = $false; Clean = $false; Files = @() } }
@@ -253,7 +253,7 @@ try {
     }
 
     Write-Step '合并冲突预检（试合并，不改工作区）'
-    $preview = Get-MergePreview $target
+    $preview = Get-MergePreview -BranchName $Branch -Target $target
     if (-not $preview.Supported) {
         Write-Host '    冲突预检不可用（需要 git 2.38+ 的 merge-tree --write-tree，或试合并失败），跳过' -ForegroundColor DarkYellow
     }
