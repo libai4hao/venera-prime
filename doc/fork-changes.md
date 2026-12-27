@@ -13,8 +13,8 @@
   - 拒绝新路径位于旧路径内或包含旧路径。
 - **本地库元信息**：`language` / `page_count` 回填复用上游单遍扫描结果；统计章节页数时保持“排除 `cover.*`”口径。
 - **下载与备份安全**：7z/zip 路径与大小边界、下载取消清理、WebDAV 自动上传防重复/冷却与远端较新保护、备份恢复期间拦截自动上传。
-- **发布流水线**：CI Actions 使用 Node.js 24 运行时版本；push/PR 必须经过 `Quality` job（analyze、Windows Flutter 测试、工具脚本测试）后再进入构建。
-- **静态检查与同步门禁**：`analysis_options.yaml` 保持 `use_build_context_synchronously: true`；`tool/check_fork_invariants.py` 固化关键 fork 文件、lint 设置和 `Quality` job 的必要步骤，`tool/sync-upstream.ps1 -Execute` 在推送前自动运行该脚本、`tool/check_translation.py` 和 `tool/check_version.py`。
+- **发布流水线**：CI Actions 使用 Node.js 24 运行时版本；push/PR 必须经过 `Quality` job（analyze、Windows Flutter 测试含 `PRIME_NATIVE_ZIP_TEST=1` 原生用例、工具脚本测试）后再进入构建；工作流顶层权限保持只读，发布与 AltStore 更新 job 单独按需授权。
+- **静态检查与同步门禁**：`analysis_options.yaml` 保持 `use_build_context_synchronously: true`；`tool/check_fork_invariants.py` 固化关键 fork 文件（含 `tool/test.ps1`）、lint 设置和 `Quality` job 的必要步骤，`tool/sync-upstream.ps1 -Execute` 在推送前自动运行该脚本、`tool/check_translation.py` 和 `tool/check_version.py`（外部工具 stderr 在 PowerShell 5.1 下不再误判为终止错误）。
 
 ## 同步上游前检查
 
@@ -22,7 +22,7 @@
 2. 冲突解决时优先对照本文件的不变量和最近一次合并提交。
 3. 同步后至少本地执行：
    - `flutter analyze --no-pub`
-   - Windows 全量 `flutter test --no-pub`（先 `flutter build windows --debug` 并把 `build/windows/x64/runner/Debug` 加入 `PATH`）
+   - Windows 全量 `tool/test.ps1 -Native`（等价于先 `flutter build windows --debug` 并把 `build/windows/x64/runner/Debug` 加入 `PATH`，再设 `PRIME_NATIVE_ZIP_TEST=1` 执行 `flutter test --no-pub`）
    - `python tool/check_fork_invariants.py`
    - `python tool/check_translation.py`
    - `python tool/check_version.py`

@@ -14,6 +14,7 @@ REQUIRED_FILES = (
     "tool/check_version.py",
     "tool/sync-upstream.ps1",
     "tool/test_sync_upstream.ps1",
+    "tool/test.ps1",
     "tool/release.ps1",
 )
 
@@ -21,6 +22,7 @@ WORKFLOW_MARKERS = (
     "Quality:",
     "flutter analyze --no-pub",
     "flutter build windows --debug --no-pub",
+    'PRIME_NATIVE_ZIP_TEST: "1"',
     "flutter test --no-pub --reporter compact",
     "python tool/check_translation.py",
     "python tool/check_fork_invariants.py",

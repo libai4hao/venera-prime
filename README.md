@@ -29,7 +29,8 @@ Use [Issues](https://github.com/libai4hao/venera-prime/issues) to report bugs or
 1. Clone the repository
 2. Install flutter, see [flutter.dev](https://flutter.dev/docs/get-started/install)
 3. Install rust, see [rustup.rs](https://rustup.rs/)
-4. Build for your platform: e.g. `flutter build apk`
+4. Install Dart dependencies: `flutter pub get`
+5. Build for your platform: e.g. `flutter build apk`
 
 ## Create a new comic source
 See [Comic Source](doc/comic_source.md)

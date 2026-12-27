@@ -6,7 +6,7 @@
 
 真机集成测试必须先预构建独立测试包，并用 `aapt dump badging` 核实缓存的 `build/app/outputs/flutter-apk/app-debug.apk` 包名为 `com.github.wgh136.venera.prime.integrationtest`，再执行 `flutter test integration_test/... -d ...`。仅在 Gradle 中设置独立 applicationId 不够：Flutter 可能先读取旧 APK 的正式包名，测试结束后误卸载正式应用。不得在缓存包名未核实的情况下执行；测试前后核对正式包安装状态。
 
-Windows 上跑 `flutter test` 前先 `flutter build windows --debug`，并把 `build/windows/x64/runner/Debug` 加入 `PATH`；否则依赖 `zip_flutter`、`lodepng_flutter`、`rhttp`、`avif_native` 原生库的用例会因找不到 dll 失败。测试用临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir` 清理（Windows 句柄释放有延迟）。
+Windows 上跑 `flutter test` 前先 `flutter build windows --debug`，并把 `build/windows/x64/runner/Debug` 加入 `PATH`；否则依赖 `zip_flutter`、`lodepng_flutter`、`rhttp`、`avif_native` 原生库的用例会因找不到 dll 失败。可直接用 `tool/test.ps1` 封装（默认构建 debug 并注入 `PATH`；`-Native` 设置 `PRIME_NATIVE_ZIP_TEST=1` 启用原生 zip/rhttp 用例；`-NoBuild` 跳过构建；其余参数透传给 `flutter test`），CI `Quality` 已设置 `PRIME_NATIVE_ZIP_TEST=1`。测试用临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir` 清理（Windows 句柄释放有延迟）。
 
 同步上游统一用 `tool/sync-upstream.ps1`：默认按最新 `v*` 标签锚定并 rebase；dry-run 会用试合并（`git merge-tree --write-tree`，不改工作区）预估冲突文件；上游重写历史或标签与 master 脱节时用 `-TrackBranch -Merge`（直接以远端分支为目标，`merge --no-ff`，推送不强制）。冲突时脚本会打印冲突文件与 `git merge --abort` / `git rebase --abort`，同步前的 HEAD 保存在 `backup/master-pre-sync-*`（同日重名自动追加 `-2`、`-3`）。`-Execute` 推送前默认依次运行 `tool/check_fork_invariants.py`、`tool/check_translation.py`、`tool/check_version.py` 与 `flutter analyze --no-pub`（`-SkipVerify` 可跳过），任一失败即中止。
 

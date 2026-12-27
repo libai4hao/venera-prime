@@ -10,7 +10,8 @@
     3. 同一场景下 -Execute 应报告冲突文件与 git merge --abort，并留下冲突状态；
     4. 双方修改不同文件时，预检应报告无冲突；
     5. clean 场景下 -Execute -Merge -SkipVerify -Push 应完成合并并推送；
-    6. 同步后 fork 不变量校验失败时，应返回非 0、跳过 analyze 且不推送。
+    6. 同步后 fork 不变量校验失败时，应返回非 0、跳过 analyze 且不推送；
+    7. 校验成功路径（含外部工具写 stderr）在 PowerShell 5.1/7 下应通过并执行 analyze。
 
 .NOTES
     需同时兼容 PowerShell 5.1 与 PowerShell 7；冲突预检依赖 git 2.38+ 的 merge-tree --write-tree。
@@ -64,11 +65,18 @@ function New-SyncFixture {
 }
 
 function Invoke-SyncScript {
-    param([string]$Repo, [string[]]$Extra)
+    param([string]$Repo, [string[]]$Extra, [string]$PathPrefix)
     $scriptPath = Join-Path $Repo 'tool\sync-upstream.ps1'
     $ErrorActionPreference = 'Continue'
-    $output = & $psExe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -TrackBranch -Merge @Extra 2>&1 | Out-String
-    $code = $LASTEXITCODE
+    $oldPath = $env:PATH
+    if ($PathPrefix) { $env:PATH = $PathPrefix + [System.IO.Path]::PathSeparator + $oldPath }
+    try {
+        $output = & $psExe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -TrackBranch -Merge @Extra 2>&1 | Out-String
+        $code = $LASTEXITCODE
+    }
+    finally {
+        $env:PATH = $oldPath
+    }
     return @{ Code = $code; Text = $output }
 }
 
@@ -161,6 +169,29 @@ try {
     Assert-Check 'fork 校验失败时未运行 flutter analyze' (-not ($exec4.Text -match 'flutter analyze --no-pub')) $exec4.Text
     $after4 = (& git -C $up4 rev-parse 'refs/heads/master' 2>$null | Out-String).Trim()
     Assert-Check 'fork 校验失败时未推送远端' ($after4 -eq $before4) ("before=$before4 after=$after4")
+
+    Write-Host '== 场景 5：校验成功路径（stub python/flutter 写 stderr）'
+    $f5 = New-SyncFixture 'verify-success'
+    [System.IO.File]::WriteAllText((Join-Path $f5.Local 'a.txt'), "l1`nFORK`nl3`n")
+    Invoke-Git $f5.Local @('commit', '-q', '-a', '-m', 'fork')
+    [System.IO.File]::WriteAllText((Join-Path $f5.Other 'b.txt'), "upstream`n")
+    Invoke-Git $f5.Other @('add', '-A')
+    Invoke-Git $f5.Other @('commit', '-q', '-m', 'upstream')
+    Invoke-Git $f5.Other @('push', '-q', 'origin', 'master')
+    Invoke-Git $f5.Local @('fetch', '-q', 'up')
+    foreach ($check in @('check_fork_invariants.py', 'check_translation.py', 'check_version.py')) {
+        [System.IO.File]::WriteAllText((Join-Path $f5.Local "tool\$check"), "# stub`n")
+    }
+    $stubs = Join-Path (Split-Path -Parent $f5.Local) 'stubs'
+    New-Item -ItemType Directory -Path $stubs -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $stubs 'python.cmd'), "@echo off`r`necho PYTHON_STUB %* 1>&2`r`nexit /b 0`r`n")
+    [System.IO.File]::WriteAllText((Join-Path $stubs 'flutter.cmd'), "@echo off`r`nif `"%~1`"==`"--version`" (`r`n  echo FLUTTER_VERSION_STUB 1>&2`r`n  exit /b 0`r`n)`r`necho FLUTTER_STUB %* 1>&2`r`nexit /b 0`r`n")
+
+    $exec5 = Invoke-SyncScript $f5.Local @('-Execute') $stubs
+    Assert-Check '校验成功路径 -Execute 退出码为 0' ($exec5.Code -eq 0) ("exit=" + $exec5.Code + "`n" + $exec5.Text)
+    $pythonChecksRun = ($exec5.Text -match 'PYTHON_STUB.*check_fork_invariants\.py') -and ($exec5.Text -match 'PYTHON_STUB.*check_translation\.py') -and ($exec5.Text -match 'PYTHON_STUB.*check_version\.py')
+    Assert-Check '校验成功路径执行三个 python 校验脚本' $pythonChecksRun $exec5.Text
+    Assert-Check '校验成功路径执行 flutter analyze' ($exec5.Text -match 'FLUTTER_STUB analyze --no-pub') $exec5.Text
 }
 finally {
     if (Test-Path -LiteralPath $tempRoot) {

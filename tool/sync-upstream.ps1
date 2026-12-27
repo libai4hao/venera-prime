@@ -323,23 +323,31 @@ try {
     Invoke-Git @('branch','-f','upstream',$target) | Out-Null
 
     if (-not $SkipVerify) {
-        Write-Step 'fork 不变量、翻译与版本校验'
-        $python = Get-Command python -ErrorAction SilentlyContinue
-        if (-not $python) { $python = Get-Command python3 -ErrorAction SilentlyContinue }
-        if (-not $python) { throw '找不到 python，无法执行 fork 校验' }
-        foreach ($check in @('tool/check_fork_invariants.py','tool/check_translation.py','tool/check_version.py')) {
-            if (-not (Test-Path -LiteralPath $check)) { throw "缺少 fork 校验脚本：$check" }
-            & $python.Source $check
-            if ($LASTEXITCODE -ne 0) { throw "fork 校验失败：$check，先修问题再推送" }
-        }
+        # 外部工具可能向 stderr 输出提示；PowerShell 5.1 在 EAP=Stop 下会把它当成终止错误
+        $previousEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            Write-Step 'fork 不变量、翻译与版本校验'
+            $python = Get-Command python -ErrorAction SilentlyContinue
+            if (-not $python) { $python = Get-Command python3 -ErrorAction SilentlyContinue }
+            if (-not $python) { throw '找不到 python，无法执行 fork 校验' }
+            foreach ($check in @('tool/check_fork_invariants.py','tool/check_translation.py','tool/check_version.py')) {
+                if (-not (Test-Path -LiteralPath $check)) { throw "缺少 fork 校验脚本：$check" }
+                & $python.Source $check
+                if ($LASTEXITCODE -ne 0) { throw "fork 校验失败：$check，先修问题再推送" }
+            }
 
-        Write-Step 'flutter analyze --no-pub'
-        $flutterVersion = @(& flutter --version 2>$null | Select-Object -First 1)
-        if ($flutterVersion.Count -gt 0 -and $flutterVersion[0]) {
-            Write-Host ("    {0}" -f $flutterVersion[0])
+            Write-Step 'flutter analyze --no-pub'
+            $flutterVersion = @(& flutter --version 2>$null | Select-Object -First 1)
+            if ($flutterVersion.Count -gt 0 -and $flutterVersion[0]) {
+                Write-Host ("    {0}" -f $flutterVersion[0])
+            }
+            & flutter analyze --no-pub
+            if ($LASTEXITCODE -ne 0) { throw 'flutter analyze 失败，先修问题再推送' }
         }
-        & flutter analyze --no-pub
-        if ($LASTEXITCODE -ne 0) { throw 'flutter analyze 失败，先修问题再推送' }
+        finally {
+            $ErrorActionPreference = $previousEap
+        }
     }
 
     if ($Push) {
