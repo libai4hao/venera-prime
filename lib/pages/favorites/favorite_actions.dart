@@ -1,4 +1,22 @@
-part of 'favorites_page.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:venera/components/background_tasks.dart';
+import 'package:venera/components/components.dart';
+import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/comic_type.dart';
+import 'package:venera/foundation/favorite_settings.dart';
+import 'package:venera/foundation/favorites.dart';
+import 'package:venera/foundation/log.dart';
+import 'package:venera/foundation/res.dart';
+import 'package:venera/utils/data_sync.dart';
+import 'package:venera/utils/io.dart';
+import 'package:venera/utils/translations.dart';
 
 Future<bool> importFavoriteFolder() async {
   try {

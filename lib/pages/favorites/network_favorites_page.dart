@@ -1,4 +1,12 @@
-part of 'favorites_page.dart';
+import 'package:flutter/material.dart';
+import 'package:venera/components/components.dart';
+import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/consts.dart';
+import 'package:venera/foundation/res.dart';
+import 'package:venera/network/cache.dart';
+import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/utils/translations.dart';
 
 Future<bool> _deleteComic(
   String cid,
@@ -87,14 +95,14 @@ class _NormalFavoritePageState extends State<_NormalFavoritePage> {
 
   void showFolders() {
     context
-        .findAncestorStateOfType<_FavoritesPageState>()!
+        .findAncestorStateOfType<FavoritesPageState>()!
         .showFolderSelector();
   }
 
   @override
   Widget build(BuildContext context) {
     final favoritesPage = context
-        .findAncestorStateOfType<_FavoritesPageState>()!;
+        .findAncestorStateOfType<FavoritesPageState>()!;
     return ComicList(
       key: comicListKey,
       leadingSliver: SliverAppbar(
@@ -186,7 +194,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
 
   void showFolders() {
     context
-        .findAncestorStateOfType<_FavoritesPageState>()!
+        .findAncestorStateOfType<FavoritesPageState>()!
         .showFolderSelector();
   }
 
@@ -211,7 +219,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
   @override
   Widget build(BuildContext context) {
     final favoritesPage = context
-        .findAncestorStateOfType<_FavoritesPageState>()!;
+        .findAncestorStateOfType<FavoritesPageState>()!;
     var sliverAppBar = SliverAppbar(
       style:
           context.width < changePoint ? AppbarStyle.shadow : AppbarStyle.blur,

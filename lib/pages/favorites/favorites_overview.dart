@@ -1,7 +1,20 @@
-part of 'favorites_page.dart';
+import 'dart:async';
 
-class _FavoritesOverview extends StatefulWidget {
-  const _FavoritesOverview({
+import 'package:flutter/material.dart';
+import 'package:venera/components/components.dart';
+import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/consts.dart';
+import 'package:venera/foundation/favorites.dart';
+import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
+import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/utils/translations.dart';
+
+class FavoritesOverview extends StatefulWidget {
+  const FavoritesOverview({
+    super.key,
     required this.onShowFolders,
     required this.onOpenLocalSearch,
   });
@@ -10,10 +23,10 @@ class _FavoritesOverview extends StatefulWidget {
   final VoidCallback onOpenLocalSearch;
 
   @override
-  State<_FavoritesOverview> createState() => _FavoritesOverviewState();
+  State<FavoritesOverview> createState() => _FavoritesOverviewState();
 }
 
-class _FavoritesOverviewState extends State<_FavoritesOverview> {
+class _FavoritesOverviewState extends State<FavoritesOverview> {
   static const _kGridMainAxisSpacing = 4.0;
 
   late int _columns;
@@ -77,7 +90,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
   @override
   Widget build(BuildContext context) {
     final favoritesPage = context
-        .findAncestorStateOfType<_FavoritesPageState>()!;
+        .findAncestorStateOfType<FavoritesPageState>()!;
     final networkFavorites = _networkFavorites;
     final configuredNetworkCount = (appdata.settings['favorites'] as List).length;
     final localFolders = LocalFavoritesManager().folderNames;
@@ -106,7 +119,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
           leading: favoritesPage.buildLeading(context),
           title: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: context.width <= _kTwoPanelChangeWidth
+            onTap: context.width <= kFavoritesTwoPanelChangeWidth
                 ? widget.onShowFolders
                 : null,
             child: Text("Overview".tl),
@@ -226,7 +239,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
                   count: LocalFavoritesManager().totalComics,
                   columns: columns,
                   onTap: () =>
-                      favoritesPage.setFolder(false, _localAllFolderLabel),
+                      favoritesPage.setFolder(false, kLocalAllFolderLabel),
                 );
               }
               final folder = localFolders[index - 1];

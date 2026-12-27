@@ -1,20 +1,33 @@
-part of 'favorites_page.dart';
+import 'package:flutter/material.dart';
+import 'package:venera/components/components.dart';
+import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/favorites.dart';
+import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/pages/settings/settings_page.dart';
+import 'package:venera/utils/translations.dart';
 
-class _LeftBar extends StatefulWidget {
-  const _LeftBar({this.favPage, this.onSelected, this.withAppbar = false});
+class FavoritesSideBar extends StatefulWidget {
+  const FavoritesSideBar({
+    super.key,
+    this.favPage,
+    this.onSelected,
+    this.withAppbar = false,
+  });
 
-  final _FavoritesPageState? favPage;
+  final FavoritesPageState? favPage;
 
   final VoidCallback? onSelected;
 
   final bool withAppbar;
 
   @override
-  State<_LeftBar> createState() => _LeftBarState();
+  State<FavoritesSideBar> createState() => _FavoritesSideBarState();
 }
 
-class _LeftBarState extends State<_LeftBar> implements FolderList {
-  late _FavoritesPageState favPage;
+class _FavoritesSideBarState extends State<FavoritesSideBar> implements FolderList {
+  late FavoritesPageState favPage;
 
   var folders = <String>[];
 
@@ -37,7 +50,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
   @override
   void initState() {
     favPage = widget.favPage ??
-        context.findAncestorStateOfType<_FavoritesPageState>()!;
+        context.findAncestorStateOfType<FavoritesPageState>()!;
     favPage.folderList = this;
     folders = LocalFavoritesManager().folderNames;
     findNetworkFolders();
@@ -101,7 +114,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
                 }
                 index--;
                 if (index == 0) {
-                  return buildLocalFolder(_localAllFolderLabel);
+                  return buildLocalFolder(kLocalAllFolderLabel);
                 }
                 index--;
                 if (index < folders.length) {
@@ -239,12 +252,12 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
   Widget buildLocalFolder(String name) {
     bool isSelected = name == favPage.folder && !favPage.isNetwork;
     int count = 0;
-    if (name == _localAllFolderLabel) {
+    if (name == kLocalAllFolderLabel) {
       count = LocalFavoritesManager().totalComics;
     } else {
       count = LocalFavoritesManager().folderComics(name);
     }
-    var folderName = name == _localAllFolderLabel
+    var folderName = name == kLocalAllFolderLabel
         ? "All".tl
         : getFavoriteDataOrNull(name)?.title ?? name;
     return InkWell(

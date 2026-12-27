@@ -1,13 +1,29 @@
-part of 'favorites_page.dart';
-
-const _localAllFolderLabel = '^_^[%local_all%]^_^';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_reorderable_grid_view/widgets/reorderable_builder.dart';
+import 'package:venera/components/components.dart';
+import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/comic_type.dart';
+import 'package:venera/foundation/consts.dart';
+import 'package:venera/foundation/favorites.dart';
+import 'package:venera/foundation/history.dart';
+import 'package:venera/foundation/local.dart';
+import 'package:venera/pages/comic_details_page/comic_page.dart';
+import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/pages/reader/reader.dart';
+import 'package:venera/utils/ext.dart';
+import 'package:venera/utils/opencc.dart';
+import 'package:venera/utils/tags_translation.dart';
+import 'package:venera/utils/translations.dart';
 
 /// If the number of comics in a folder exceeds this limit, it will be
 /// fetched asynchronously.
 const _asyncDataFetchLimit = 500;
 
-class _LocalFavoritesPage extends StatefulWidget {
-  const _LocalFavoritesPage({
+class LocalFavoritesPage extends StatefulWidget {
+  const LocalFavoritesPage({
     required this.folder,
     this.initialSearch = false,
     super.key,
@@ -18,11 +34,11 @@ class _LocalFavoritesPage extends StatefulWidget {
   final bool initialSearch;
 
   @override
-  State<_LocalFavoritesPage> createState() => _LocalFavoritesPageState();
+  State<LocalFavoritesPage> createState() => _LocalFavoritesPageState();
 }
 
-class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
-  late _FavoritesPageState favPage;
+class _LocalFavoritesPageState extends State<LocalFavoritesPage> {
+  late FavoritesPageState favPage;
 
   late List<FavoriteItem> comics;
 
@@ -44,7 +60,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
 
   int? lastSelectedIndex;
 
-  bool get isAllFolder => widget.folder == _localAllFolderLabel;
+  bool get isAllFolder => widget.folder == kLocalAllFolderLabel;
 
   LocalFavoritesManager get manager => LocalFavoritesManager();
 
@@ -195,7 +211,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
     searchMode = widget.initialSearch;
     readFilterSelect = appdata.implicitData["local_favorites_read_filter"] ??
         readFilterList[0];
-    favPage = context.findAncestorStateOfType<_FavoritesPageState>()!;
+    favPage = context.findAncestorStateOfType<FavoritesPageState>()!;
     if (!isAllFolder) {
       var (a, b) = LocalFavoritesManager().findLinked(widget.folder);
       networkSource = a;
@@ -262,7 +278,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
   @override
   Widget build(BuildContext context) {
     var title = favPage.folder ?? "Unselected".tl;
-    if (title == _localAllFolderLabel) {
+    if (title == kLocalAllFolderLabel) {
       title = "All".tl;
     }
 
