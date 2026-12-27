@@ -67,6 +67,7 @@ part 'images.dart';
 part 'images_gallery.dart';
 part 'images_continuous.dart';
 part 'images_swipe_progress.dart';
+part 'images_helpers.dart';
 
 part 'waterfall.dart';
 

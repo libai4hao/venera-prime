@@ -726,17 +726,3 @@ class _GalleryModeState extends State<_GalleryMode>
     return reader.images![startIndex];
   }
 }
-
-const Set<PointerDeviceKind> _kTouchLikeDeviceTypes = <PointerDeviceKind>{
-  PointerDeviceKind.touch,
-  PointerDeviceKind.mouse,
-  PointerDeviceKind.stylus,
-  PointerDeviceKind.invertedStylus,
-  PointerDeviceKind.unknown,
-};
-
-const double _kChangeChapterOffset = 160;
-
-// Use finger travel for a new swipe at the boundary. Elastic overscroll is
-// damped and may be unavailable when a short chapter fits in the viewport.
-const double _kChapterSwipeDistance = 64;

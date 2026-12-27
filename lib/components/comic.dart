@@ -50,5 +50,3 @@ ImageProvider? _findImageProvider(Comic comic) {
   }
   return image;
 }
-
-/// Optional metadata rendered on a comic tile. Used by local library tiles

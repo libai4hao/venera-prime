@@ -65,7 +65,7 @@
 | `lib/components/comic.dart` | 漫画卡片/网格/列表通用组件与共享辅助函数；组件拆为 `lib/components/comic/` 下 4 个 part（comic_tile、comic_list、comic_rating、simple_comic_tile） |
 | `lib/pages/comic_details_page/comic_page.dart` | 详情页：`loadComicInfo`、章节、收藏、评论、进入阅读器；`comic_page_widgets.dart` 为同库 part（动作按钮、选章下载、加载占位） |
 | `lib/pages/comic_details_page/actions.dart` | 详情页动作：含下载选章窗口的长按拖选与边缘自动滚动 |
-| `lib/pages/reader/reader.dart` | 阅读器入口库：分页、预载、节流写回历史；核心 `Reader`/`_ReaderState` 在 `reader_state.dart` part，`scaffold*.dart` 分拆顶栏/底栏/控制与小组件，`images*.dart` 分拆图库/连续/滑动进度，瀑布流/手势/章节/评论等仍为同库 part |
+| `lib/pages/reader/reader.dart` | 阅读器入口库：分页、预载、节流写回历史；核心 `Reader`/`_ReaderState` 在 `reader_state.dart` part，`scaffold*.dart` 分拆顶栏/底栏/控制与小组件，`images*.dart` 分拆图库/连续/滑动进度，共享常量与图片辅助在 `images_helpers.dart`，瀑布流/手势/章节/评论等仍为同库 part |
 | `lib/pages/reader/waterfall.dart` | 瀑布流跨章节连续阅读（`_WaterfallMode`，`part of reader.dart`） |
 | `lib/utils/reader_spread_geometry.dart` | 双页排版几何：宽图判定、统一页高、封面/尾页空位预留 |
 | `lib/utils/reader_page_layout.dart` | 阅读页排版（单页/双页/连续，配对与聚焦） |

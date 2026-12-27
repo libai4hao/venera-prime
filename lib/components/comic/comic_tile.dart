@@ -1,5 +1,7 @@
 part of '../components.dart';
 
+/// Optional metadata rendered on a comic tile. Used by local library tiles
+/// where author, source, language and size are known locally.
 class ComicTileInfo {
   final String? author;
   final String? source;
