@@ -172,6 +172,7 @@ void main() {
         final stopwatch = Stopwatch()..start();
         final refusedBody = Stream<Uint8List>.multi((controller) {
           controller.add(Uint8List.fromList([1]));
+          controller.close();
         });
         await expectLater(
           dio.post<void>('http://127.0.0.1:$refusedPort/', data: refusedBody),

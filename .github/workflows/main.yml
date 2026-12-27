@@ -59,8 +59,7 @@ on:
     types: [published]
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
 jobs:
   Validate_Version:
@@ -109,6 +108,8 @@ jobs:
         run: flutter build windows --debug --no-pub
       - name: Run Flutter tests
         shell: pwsh
+        env:
+          PRIME_NATIVE_ZIP_TEST: "1"
         run: |
           $env:PATH = "$PWD\build\windows\x64\runner\Debug;$env:PATH"
           flutter test --no-pub --reporter compact
@@ -384,6 +385,9 @@ jobs:
 
   Release:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
     needs: [Validate_Version, Quality, Build_MacOS, Build_IOS, Build_Android, Build_Windows, Build_Linux, Build_Linux_ARM64]
     if: ${{ always() && (github.event_name == 'release' || inputs.publish_release) && needs.Validate_Version.result == 'success' }}
     steps:
@@ -446,6 +450,8 @@ jobs:
 
   Update_AltStore:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     needs: [Validate_Version, Release]
     if: ${{ always() && needs.Release.result == 'success' && needs.Validate_Version.result == 'success' }}
     steps:

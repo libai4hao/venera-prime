@@ -148,7 +148,7 @@ void registerDataSyncTransportTests({bool device = false}) {
         'fixture-user',
         'fixture-password',
       ];
-      appdata.settings['dataVersion'] = 100;
+      appdata.settings['dataVersion'] = 102;
       appdata.implicitData['webdavAutoSync'] = false;
       final sync = DataSync();
       try {
@@ -199,7 +199,7 @@ void registerDataSyncTransportTests({bool device = false}) {
           await Future<void>.delayed(const Duration(milliseconds: 200));
         });
         expect(operations, isEmpty);
-        expect(appdata.settings['dataVersion'], 100);
+        expect(appdata.settings['dataVersion'], 102);
         expect(sync.uploadQueued, isFalse);
         expect(Directory(App.cachePath).listSync(), isEmpty);
         expect(
@@ -239,7 +239,7 @@ void registerDataSyncTransportTests({bool device = false}) {
           BackgroundTaskStatus.failed,
         );
         expect(remote.keys, unorderedEquals([oldName, existingName]));
-        expect(appdata.settings['dataVersion'], 100);
+        expect(appdata.settings['dataVersion'], 102);
         expect(operations.where((op) => op.startsWith('DELETE')), isEmpty);
         expect(sync.isUploading, isFalse);
         rejectUpload = false;
@@ -532,6 +532,11 @@ void registerDataSyncTransportTests({bool device = false}) {
           expect(appdata.searchHistory, ['device-c']);
           expect(sync.uploadQueued, isFalse);
         });
+        // The download-selection fixture leaves a v3690 filename on the remote
+        // while the restored local snapshot is v3689; clear it before
+        // automatic upload tests so the remote-newer guard does not block them.
+        remote.clear();
+        operations.clear();
         // Exercise feature operations, not direct uploadData calls. Every
         // mutation must upload when enabled, and remain local when disabled.
         await tester.runAsync(() async {
