@@ -8,6 +8,8 @@ import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/search_history.dart';
 import 'package:venera/utils/search_options.dart';
 
+import 'support/temp_cleanup.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
@@ -141,7 +143,7 @@ void main() {
       expect(appdata.searchRecords, hasLength(50));
       expect(appdata.searchHistory, ['comic', 'legacy']);
       appdata.restoreMemorySnapshot(snapshot);
-      await temp.delete(recursive: true);
+      await deleteTempDir(temp);
     },
   );
   test('a failed progress save remains pending for the next flush', () async {
@@ -175,7 +177,7 @@ void main() {
     } finally {
       appdata.restoreMemorySnapshot(snapshot);
       App.dataPath = previousPath;
-      await temp.delete(recursive: true);
+      await deleteTempDir(temp);
     }
   });
   test('sync preserves search records omitted by older snapshots', () {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -12,16 +13,19 @@ import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/consts.dart';
+import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/favorite_folder_title_action.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/res.dart';
+import 'package:venera/init.dart';
 import 'package:venera/network/cache.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
 import 'package:venera/pages/reader/reader.dart';
 import 'package:venera/pages/settings/settings_page.dart';
+import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/opencc.dart';
@@ -114,6 +118,11 @@ class _FavoritesPageState extends State<FavoritesPage> {
     appdata.writeImplicitData();
   }
 
+  void _onComicSourcesChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   void initState() {
     var data = appdata.implicitData['favoriteFolder'];
@@ -130,7 +139,14 @@ class _FavoritesPageState extends State<FavoritesPage> {
         && !LocalFavoritesManager().existsFolder(folder!)) {
       folder = null;
     }
+    ComicSourceManager().addListener(_onComicSourcesChanged);
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    ComicSourceManager().removeListener(_onComicSourcesChanged);
+    super.dispose();
   }
 
   @override
@@ -223,7 +239,29 @@ class _FavoritesPageState extends State<FavoritesPage> {
     } else {
       var favoriteData = getFavoriteDataOrNull(folder!);
       if (favoriteData == null) {
+        if (ComicSourceManager().isInitializing) {
+          return const Material(
+            child: DelayedProgressIndicator(),
+          );
+        }
+        if (ComicSourceManager().hasInitializationError) {
+          return NetworkError(
+            message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+            retry: () {
+              unawaited(
+                ensureComicSourcesInitialized().catchError((
+                  Object error,
+                  StackTrace stack,
+                ) {
+                  Log.error('Favorites', error, stack);
+                }),
+              );
+            },
+            withAppbar: false,
+          );
+        }
         folder = null;
+        isNetwork = false;
         return buildBody();
       } else {
         return NetworkFavoritePage(favoriteData,

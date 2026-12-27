@@ -34,14 +34,116 @@ part 'models.dart';
 
 part 'types.dart';
 
+enum _ComicSourceInitializationState { ready, initializing, error }
+
+const String unknownComicSourceKeyPrefix = 'Unknown:';
+
+bool isUnknownSourceKey(String sourceKey) =>
+    sourceKey.startsWith(unknownComicSourceKeyPrefix);
+
+/// Parses a comic's [sourceKey] into a [ComicType], preserving the original
+/// numeric type from `"Unknown:<int>"` placeholders produced before comic
+/// sources finish loading.
+ComicType comicTypeFromSourceKey(String sourceKey) {
+  if (sourceKey == 'local') {
+    return ComicType.local;
+  }
+  if (isUnknownSourceKey(sourceKey)) {
+    final parsed = int.tryParse(
+      sourceKey.substring(unknownComicSourceKeyPrefix.length),
+    );
+    if (parsed != null) {
+      return ComicType(parsed);
+    }
+  }
+  return ComicType.fromKey(sourceKey);
+}
+
+/// Resolves the canonical source key for [type], preferring the currently
+/// loaded [ComicSource.key], then a non-placeholder [fallbackSourceKey], and
+/// finally `"Unknown:<value>"`.
+String resolveSourceKeyForComicType(
+  ComicType type, {
+  String? fallbackSourceKey,
+}) {
+  if (type == ComicType.local) {
+    return 'local';
+  }
+  final loadedKey = type.comicSource?.key;
+  if (loadedKey != null && loadedKey.isNotEmpty) {
+    return loadedKey;
+  }
+  if (fallbackSourceKey != null &&
+      fallbackSourceKey.isNotEmpty &&
+      !isUnknownSourceKey(fallbackSourceKey)) {
+    return fallbackSourceKey;
+  }
+  return type.sourceKey;
+}
+
 class ComicSourceManager with ChangeNotifier, Init {
   final List<ComicSource> _sources = [];
+  _ComicSourceInitializationState _initializationState =
+      _ComicSourceInitializationState.ready;
 
   static ComicSourceManager? _instance;
 
   ComicSourceManager._create();
 
   factory ComicSourceManager() => _instance ??= ComicSourceManager._create();
+
+  bool get isReady =>
+      _initializationState == _ComicSourceInitializationState.ready;
+
+  bool get isInitializing =>
+      _initializationState == _ComicSourceInitializationState.initializing;
+
+  bool get hasInitializationError =>
+      _initializationState == _ComicSourceInitializationState.error;
+
+  /// Best-effort hint from persisted settings before JS sources finish loading.
+  bool get hasConfiguredSources {
+    bool nonEmptyList(Object? value) => value is List && value.isNotEmpty;
+    return nonEmptyList(appdata.settings['comicSourceOrder']) ||
+        nonEmptyList(appdata.settings['searchSources']) ||
+        nonEmptyList(appdata.settings['categories']) ||
+        nonEmptyList(appdata.settings['explore_pages']);
+  }
+
+  void markInitializing() {
+    final changed =
+        _initializationState != _ComicSourceInitializationState.initializing;
+    _initializationState = _ComicSourceInitializationState.initializing;
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  void markInitialized() {
+    _initializationState = _ComicSourceInitializationState.ready;
+    notifyListeners();
+  }
+
+  void markInitializationFailed() {
+    _initializationState = _ComicSourceInitializationState.error;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void resetInitializationStateForTesting({
+    bool isInitializing = false,
+    bool hasInitializationError = false,
+  }) {
+    assert(!(isInitializing && hasInitializationError));
+    if (isInitializing) {
+      _initializationState = _ComicSourceInitializationState.initializing;
+    } else if (hasInitializationError) {
+      _initializationState = _ComicSourceInitializationState.error;
+    } else {
+      _initializationState = _ComicSourceInitializationState.ready;
+    }
+    notifyListeners();
+  }
 
   List<ComicSource> all() => List.from(_sources);
 
@@ -123,12 +225,18 @@ class ComicSourceManager with ChangeNotifier, Init {
     notifyListeners();
   }
 
-  Future reload() async {
+  Future reload({bool sync = false}) async {
     await JsEngine().ensureInit();
     _sources.clear();
     JsEngine().runCode("ComicSource.sources = {};");
     await doInit();
+    if (_initializationState == _ComicSourceInitializationState.error) {
+      _initializationState = _ComicSourceInitializationState.ready;
+    }
     notifyListeners();
+    if (sync) {
+      DataSync.instance?.onDataChanged();
+    }
   }
 
   void add(
@@ -145,6 +253,7 @@ class ComicSourceManager with ChangeNotifier, Init {
       );
     }
     notifyListeners();
+    DataSync.instance?.onDataChanged();
   }
 
   void remove(String key) {
@@ -152,6 +261,7 @@ class ComicSourceManager with ChangeNotifier, Init {
     _updateUrls.remove(key);
     ComicSourceLibraryManager.clearProvenance(key);
     notifyListeners();
+    DataSync.instance?.onDataChanged();
   }
 
   bool get isEmpty => _sources.isEmpty;
@@ -212,6 +322,7 @@ class ComicSourceManager with ChangeNotifier, Init {
       _sources[index] = source;
     }
     notifyListeners();
+    DataSync.instance?.onDataChanged();
   }
 
   void setUpdateUrl(String key, String url) {

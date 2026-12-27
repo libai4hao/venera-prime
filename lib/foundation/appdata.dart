@@ -6,12 +6,25 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/reader_orientation_behavior.dart';
 import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/init.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/atomic_file.dart';
+
+class SettingsRestoreReport {
+  const SettingsRestoreReport({
+    this.restoredCount = 0,
+    this.preservedFields = const [],
+    this.discardedFields = const [],
+  });
+
+  final int restoredCount;
+  final List<String> preservedFields;
+  final List<String> discardedFields;
+}
 
 class Appdata with Init {
   Appdata._create();
@@ -83,8 +96,6 @@ class Appdata with Init {
     searchRecords = SearchHistoryEntry.decode(value);
   }
 
-  bool _isSavingData = false;
-
   static final _invalidSetting = Object();
 
   Object? _sanitizeValue(Object? value, [int depth = 0]) {
@@ -120,6 +131,7 @@ class Appdata with Init {
   bool _matchesExpectedType(Object? expected, Object? value) {
     if (expected == null || value == null) return true;
     if (expected is bool) return value is bool;
+    if (expected is int) return value is int;
     if (expected is num) return value is num;
     if (expected is String) return value is String;
     if (expected is List) return value is List;
@@ -142,12 +154,24 @@ class Appdata with Init {
     return result;
   }
 
+  Future<void>? _pendingPersist;
+
+  /// Serializes persistence work (appdata, syncdata and implicit data) without
+  /// polling timers, so overlapping saves run in order and never spin.
+  /// When idle the work starts synchronously, preserving previous timing.
+  Future<T> _enqueuePersist<T>(Future<T> Function() action) {
+    final previous = _pendingPersist;
+    final result = previous == null ? action() : previous.then((_) => action());
+    final done = result.then<void>((_) {}, onError: (_) {});
+    _pendingPersist = done;
+    done.then((_) {
+      if (identical(_pendingPersist, done)) _pendingPersist = null;
+    });
+    return result;
+  }
+
   Future<void> saveData([bool sync = true]) async {
-    while (_isSavingData) {
-      await Future.delayed(const Duration(milliseconds: 20));
-    }
-    _isSavingData = true;
-    try {
+    await _enqueuePersist(() async {
       var futures = <Future>[];
       var json = toJson();
       var data = jsonEncode(json);
@@ -167,9 +191,7 @@ class Appdata with Init {
       futures.add(atomicWriteString(file4sync, data4sync));
 
       await Future.wait(futures);
-    } finally {
-      _isSavingData = false;
-    }
+    });
     if (sync) {
       DataSync().uploadData();
     }
@@ -313,6 +335,10 @@ class Appdata with Init {
     return result;
   }
 
+  /// Following fields are strictly local to the current installation even on
+  /// manual full backup restores.
+  static const _localOnlyFields = ['deviceId', 'authorizationRequired'];
+
   /// Following fields are related to device-specific data and should not be synced.
   static const _disableSync = [
     "proxy",
@@ -322,10 +348,115 @@ class Appdata with Init {
     "webdav",
     "disableSyncFields",
     "deviceId",
+    "safDownloadMode",
+    "safDirectWriteThreads",
+    "safCopyThreads",
     "rememberReaderOrientation",
     "rememberReaderOrientationPerComic",
     ReaderOrientationBehavior.settingKey,
   ];
+
+  /// Restore a user-initiated full backup while keeping only device-local
+  /// identifiers and filling missing new settings with current defaults.
+  SettingsRestoreReport restoreBackupData(
+    Map<String, dynamic> data, {
+    bool persist = true,
+    bool restoreWebdav = true,
+  }) {
+    final defaults = Settings.defaultData();
+    final preserved = <String>[];
+    final discarded = <String>[];
+    var restoredCount = 0;
+
+    final currentLocalValues = <String, dynamic>{
+      for (final key in _localOnlyFields) key: settings._data[key],
+      if (!restoreWebdav) 'webdav': settings._data['webdav'],
+    };
+    for (final key in _localOnlyFields) {
+      final current = currentLocalValues[key];
+      final hasCurrent = current is bool
+          ? current
+          : (current?.toString().isNotEmpty ?? false);
+      if (hasCurrent ||
+          (data['settings'] is Map &&
+              (data['settings'] as Map).containsKey(key))) {
+        preserved.add(key);
+      }
+    }
+    if (!restoreWebdav) {
+      preserved.add('webdav');
+    }
+
+    final nextSettings = Map<String, dynamic>.from(defaults);
+    if (data['settings'] is Map) {
+      final raw = data['settings'] as Map;
+      for (final entry in raw.entries) {
+        if (entry.key is! String) continue;
+        final key = entry.key as String;
+        if (_localOnlyFields.contains(key)) {
+          continue;
+        }
+        if (!restoreWebdav && key == 'webdav') {
+          continue;
+        }
+        final value = _sanitizeValue(entry.value);
+        final expected = defaults.containsKey(key)
+            ? defaults[key]
+            : settings._data[key];
+        if (identical(value, _invalidSetting) ||
+            !_matchesExpectedType(expected, value)) {
+          Log.warning("Appdata", "Ignoring an invalid setting: $key");
+          discarded.add(key);
+          continue;
+        }
+        if (value == null && expected != null) {
+          // Keep current version default instead of leaving null for settings
+          // that require a concrete value.
+          continue;
+        }
+        nextSettings[key] = value;
+        restoredCount++;
+      }
+      if (!raw.containsKey(ReaderOrientationBehavior.settingKey)) {
+        nextSettings[ReaderOrientationBehavior
+            .settingKey] = ReaderOrientationBehavior.fromLegacySettings(
+          rememberOrientation: raw['rememberReaderOrientation'] == true,
+          rememberPerComic: raw['rememberReaderOrientationPerComic'] == true,
+        ).storageValue;
+      } else {
+        nextSettings[ReaderOrientationBehavior.settingKey] =
+            ReaderOrientationBehavior.fromStorage(
+              nextSettings[ReaderOrientationBehavior.settingKey],
+            ).storageValue;
+      }
+      FavoriteSettings.normalize(nextSettings);
+    }
+
+    for (final entry in currentLocalValues.entries) {
+      nextSettings[entry.key] = entry.value;
+    }
+    settings._restoreSnapshot(nextSettings);
+
+    final remoteHistory = data['searchHistory'];
+    if (remoteHistory is List) {
+      searchHistory = remoteHistory
+          .whereType<String>()
+          .where((value) => value.length <= 4096)
+          .take(50)
+          .toList();
+    } else {
+      searchHistory = [];
+    }
+    _restoreSearchRecords(data['searchRecords']);
+    if (persist) {
+      saveData();
+    }
+    return SettingsRestoreReport(
+      restoredCount: restoredCount,
+      preservedFields: preserved,
+      discardedFields: discarded,
+    );
+  }
 
   /// Sync data from another device
   void syncData(
@@ -358,6 +489,7 @@ class Appdata with Init {
           }
         }
       }
+      FavoriteSettings.normalize(this.settings._data);
     }
     // Remote files may be partially written or produced by an older version.
     // Ignore malformed history instead of crashing during startup sync.
@@ -379,17 +511,13 @@ class Appdata with Init {
 
   var implicitData = <String, dynamic>{};
 
-  void writeImplicitData() async {
-    while (_isSavingData) {
-      await Future.delayed(const Duration(milliseconds: 20));
-    }
-    _isSavingData = true;
-    try {
-      var file = File(FilePath.join(App.dataPath, 'implicitData.json'));
-      await atomicWriteString(file, jsonEncode(implicitData));
-    } finally {
-      _isSavingData = false;
-    }
+  void writeImplicitData() {
+    unawaited(
+      _enqueuePersist(() async {
+        var file = File(FilePath.join(App.dataPath, 'implicitData.json'));
+        await atomicWriteString(file, jsonEncode(implicitData));
+      }),
+    );
   }
 
   @override
@@ -426,6 +554,9 @@ class Appdata with Init {
                 normalizedBehavior;
             shouldSaveSettings = true;
           }
+        }
+        if (FavoriteSettings.normalize(settings._data)) {
+          shouldSaveSettings = true;
         }
       }
       _restoreSearchRecords(json is Map ? json['searchRecords'] : null);
@@ -495,7 +626,12 @@ class Settings with ChangeNotifier {
     notifyListeners();
   }
 
-  final _data = <String, dynamic>{
+  static int get defaultHalfCpuThreads =>
+      (Platform.numberOfProcessors ~/ 2).clamp(1, 8);
+
+  final _data = defaultData();
+
+  static Map<String, dynamic> defaultData() => <String, dynamic>{
     'comicDisplayMode': 'detailed', // detailed, brief
     'homeLayout': <String, dynamic>{},
     'comicTileScale': 1.00, // 0.75-1.25
@@ -536,6 +672,15 @@ class Settings with ChangeNotifier {
     'showBackgroundTaskButton': true,
     'autoUpdateComicSources': false,
     'downloadThreads': 5,
+    'deleteLocalComicFiles': true,
+    'deleteLocalComicFavoriteAndHistory': false,
+    'logNetworkInfo': true,
+    'maxConcurrentDownloads': 5,
+    'chapterPrefetchWindow': 1,
+    'autoResumeDownloadsOnStartup': false,
+    'safDownloadMode': 'direct', // direct, staging
+    'safDirectWriteThreads': defaultHalfCpuThreads,
+    'safCopyThreads': defaultHalfCpuThreads,
     'enableLongPressToZoom': true,
     'longPressZoomPosition': "press", // press, center
     'checkUpdateOnStart': true,
@@ -544,7 +689,11 @@ class Settings with ChangeNotifier {
     'webdav': [], // empty means not configured
     "disableSyncFields": "", // "field1, field2, ..."
     'dataVersion': 0,
-    'quickFavorite': null,
+    FavoriteSettings.legacyQuickFavoriteKey: null,
+    FavoriteSettings.defaultFolderKey: null,
+    FavoriteButtonAction.settingKey:
+        FavoriteButtonAction.openPanelWithDefault.storageValue,
+    NewChapterBadgeMode.settingKey: NewChapterBadgeMode.followOnly.storageValue,
     'enableTurnPageByVolumeKey': true,
     'enableClockAndBatteryInfoInReader': true,
     'quickCollectImage': 'No', // No, DoubleTap, Swipe
@@ -563,6 +712,7 @@ class Settings with ChangeNotifier {
     'comicSourceOrder': <String>[],
     'preloadImageCount': 4,
     'followUpdatesFolder': null,
+    FavoriteSettings.followDisabledKey: false,
     'followUpdatesCheckOnStart': true,
     'followUpdatesCheckIntervalHours': 24,
     'followUpdatesCheckFixedTime': '',

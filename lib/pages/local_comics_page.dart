@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
+import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
@@ -17,6 +19,8 @@ import 'package:venera/utils/pdf.dart';
 import 'package:venera/utils/translations.dart';
 import 'package:zip_flutter/zip_flutter.dart';
 import 'package:url_launcher/url_launcher_string.dart';
+
+enum LocalFavoriteFilter { all, favorited, notFavorited }
 
 class LocalComicsPage extends StatefulWidget {
   const LocalComicsPage({super.key});
@@ -33,6 +37,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   int? folder;
   bool uncategorized = false;
   bool customOrder = false;
+  LocalFavoriteFilter favoriteFilter = LocalFavoriteFilter.all;
   final _sizes = <String, Future<int>>{};
 
   String keyword = "";
@@ -57,8 +62,8 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     final chapterCount = comic.chapters == null
         ? null
         : (comic.downloadedChapters.isNotEmpty
-            ? comic.downloadedChapters.length
-            : comic.chapters!.length);
+              ? comic.downloadedChapters.length
+              : comic.chapters!.length);
     // The source and on-disk size already live in the tile footer.
     final info = ComicTileInfo(
       author: author.isEmpty ? null : author,
@@ -81,6 +86,14 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
           ? assigned != null
           : folder != null && assigned != folder;
     });
+    if (favoriteFilter != LocalFavoriteFilter.all) {
+      final favorites = LocalFavoritesManager();
+      items.removeWhere((c) {
+        final isFav =
+            favorites.isInitialized && favorites.isExist(c.id, c.comicType);
+        return favoriteFilter == LocalFavoriteFilter.favorited ? !isFav : isFav;
+      });
+    }
     if (customOrder) {
       final original = {for (var i = 0; i < items.length; i++) items[i]: i};
       items.sort((a, b) {
@@ -342,12 +355,16 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     update();
     LocalManager().addListener(update);
     unawaited(LocalManager().fillMissingMetadata());
+    LocalFavoritesManager().addListener(update);
+    ComicSourceManager().addListener(update);
     super.initState();
   }
 
   @override
   void dispose() {
     LocalManager().removeListener(update);
+    LocalFavoritesManager().removeListener(update);
+    ComicSourceManager().removeListener(update);
     super.dispose();
   }
 
@@ -727,6 +744,47 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
               ),
             ),
           ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      Icons.favorite_outline,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    for (final option in const [
+                      (LocalFavoriteFilter.all, 'local-fav-filter-all', 'All'),
+                      (
+                        LocalFavoriteFilter.favorited,
+                        'local-fav-filter-favorited',
+                        'Favorited',
+                      ),
+                      (
+                        LocalFavoriteFilter.notFavorited,
+                        'local-fav-filter-not-favorited',
+                        'Not favorited',
+                      ),
+                    ])
+                      ChoiceChip(
+                        key: ValueKey(option.$2),
+                        label: Text(option.$3.tl),
+                        selected: favoriteFilter == option.$1,
+                        onSelected: (_) {
+                          if (favoriteFilter == option.$1) return;
+                          favoriteFilter = option.$1;
+                          update();
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           SliverGridComics(
             itemWrapper: (c, child) {
               final comic = c as LocalComic;
@@ -734,7 +792,10 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   comic.comicType.comicSource?.name ??
                   (comic.comicType == ComicType.local
                       ? 'Local'.tl
-                      : comic.sourceKey);
+                      : (!ComicSourceManager().isReady ||
+                                isUnknownSourceKey(comic.sourceKey)
+                            ? ''
+                            : comic.sourceKey));
               return Column(
                 children: [
                   Expanded(child: child),
@@ -743,16 +804,19 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                       comic.baseDir,
                       () => _size(comic),
                     ),
-                    builder: (context, snapshot) => Text(
-                      '$source · ${snapshot.hasData
+                    builder: (context, snapshot) {
+                      final sizeText = snapshot.hasData
                           ? bytesToReadableString(snapshot.data!)
                           : snapshot.hasError
                           ? "Unavailable".tl
-                          : "…"}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
+                          : "…";
+                      return Text(
+                        source.isEmpty ? sizeText : '$source · $sizeText',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall,
+                      );
+                    },
                   ),
                 ],
               );
@@ -849,8 +913,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     await showDialog(
       context: App.rootContext,
       builder: (context) {
-        bool removeComicFile = true;
-        bool removeFavoriteAndHistory = true;
+        bool removeComicFile =
+            appdata.settings['deleteLocalComicFiles'] as bool? ?? true;
+        bool removeFavoriteAndHistory =
+            appdata.settings['deleteLocalComicFavoriteAndHistory'] as bool? ??
+            false;
         return StatefulBuilder(
           builder: (context, state) {
             return ContentDialog(
@@ -862,7 +929,8 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                     value: removeFavoriteAndHistory,
                     onChanged: (v) {
                       state(() {
-                        removeFavoriteAndHistory = !removeFavoriteAndHistory;
+                        removeFavoriteAndHistory =
+                            v ?? !removeFavoriteAndHistory;
                       });
                     },
                   ),
@@ -871,7 +939,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                     value: removeComicFile,
                     onChanged: (v) {
                       state(() {
-                        removeComicFile = !removeComicFile;
+                        removeComicFile = v ?? !removeComicFile;
                       });
                     },
                   ),
@@ -888,6 +956,10 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   ),
                 FilledButton(
                   onPressed: () {
+                    appdata.settings['deleteLocalComicFiles'] = removeComicFile;
+                    appdata.settings['deleteLocalComicFavoriteAndHistory'] =
+                        removeFavoriteAndHistory;
+                    appdata.saveData();
                     context.pop();
                     LocalManager().batchDeleteComics(
                       comics,
@@ -1030,7 +1102,7 @@ Future<void> openComicFolder(LocalComic comic) async {
     Log.error("Open Folder", "Failed to open comic folder: $e", s);
     // Show error message to user
     if (App.rootContext.mounted) {
-      App.rootContext.showMessage(message: "Failed to open folder: $e");
+      App.rootContext.showMessage(message: "${'Failed to open folder'.tl}: $e");
     }
   }
 }
@@ -1069,7 +1141,12 @@ void showDeleteChaptersPopWindow(BuildContext context, LocalComic comic) {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(8.0),
+                padding: EdgeInsets.fromLTRB(
+                  8,
+                  8,
+                  8,
+                  8 + MediaQuery.of(context).padding.bottom,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [

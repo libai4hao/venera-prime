@@ -8,11 +8,14 @@ import 'package:path/path.dart' as path_utils;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:xml/xml.dart';
+import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/background_tasks.dart';
 import 'package:venera/foundation/comic_type.dart';
+import 'package:venera/foundation/download_scheduler.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
 import 'package:venera/network/download.dart';
 import 'package:venera/pages/reader/reader.dart';
 import 'package:venera/utils/io.dart';
@@ -286,7 +289,60 @@ class _DirectoryUpdate {
   const _DirectoryUpdate(this.id, this.comicType, this.directory);
 }
 
+class StorageDirectoryInspection {
+  const StorageDirectoryInspection({
+    required this.selectedPath,
+    required this.isSelectedNamedDefault,
+    required this.hasUserContents,
+    required this.existingLibraryPath,
+    required this.suggestedNewPath,
+  });
+
+  final String selectedPath;
+  final bool isSelectedNamedDefault;
+  final bool hasUserContents;
+  final String? existingLibraryPath;
+  final String suggestedNewPath;
+
+  bool get hasExistingLibrary => existingLibraryPath != null;
+}
+
+class StorageMigrationResult {
+  const StorageMigrationResult({
+    this.error,
+    this.cleanupWarning,
+    this.finalPath,
+    this.switched = false,
+  });
+
+  final String? error;
+  final String? cleanupWarning;
+  final String? finalPath;
+  final bool switched;
+
+  bool get isSuccess => error == null;
+}
+
+class _DirectoryStats {
+  const _DirectoryStats(this.files, this.bytes);
+
+  final int files;
+  final int bytes;
+}
+
 class LocalManager with ChangeNotifier {
+  static const defaultLibraryFolderName = 'VeneraPrime';
+
+  static const _ignoredMarkerFiles = {
+    '.nomedia',
+    '.ds_store',
+    'thumbs.db',
+    'desktop.ini',
+  };
+
+  static bool _isIgnoredMarkerFile(String name) =>
+      _ignoredMarkerFiles.contains(name.toLowerCase());
+
   static LocalManager? _instance;
 
   LocalManager._();
@@ -316,22 +372,150 @@ class LocalManager with ChangeNotifier {
     }
   }
 
-  // return error message if failed
-  Future<String?> setNewPath(
-    String newPath, {
-    String? confirmedUnavailablePath,
-    CopyProgressCallback? onProgress,
-    bool Function()? isCancelled,
+  bool _isIgnoredMarkerEntity(FileSystemEntity entity) =>
+      entity is File && _isIgnoredMarkerFile(entity.name);
+
+  Future<bool> _looksLikeExistingLibrary(Directory dir) async {
+    if (!await dir.exists()) return false;
+    var hasUserEntry = false;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (_isIgnoredMarkerEntity(entity)) continue;
+      hasUserEntry = true;
+      if (entity is File) {
+        final lower = entity.name.toLowerCase();
+        if (lower == '.venera_download.json' ||
+            lower == 'metadata.json' ||
+            lower == 'comicinfo.xml') {
+          return true;
+        }
+      } else if (entity is Directory) {
+        try {
+          await for (final child in entity.list(followLinks: false)) {
+            if (child is File) {
+              final lower = child.name.toLowerCase();
+              if (lower == '.venera_download.json' ||
+                  lower == 'metadata.json' ||
+                  lower == 'comicinfo.xml' ||
+                  lower.startsWith('cover.')) {
+                return true;
+              }
+            }
+          }
+        } catch (_) {
+          // Ignore unreadable child directories when probing heuristically.
+        }
+      }
+    }
+    if (dir.name == defaultLibraryFolderName && hasUserEntry) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> _hasUserContents(Directory dir) async {
+    if (!await dir.exists()) return false;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (!_isIgnoredMarkerEntity(entity)) return true;
+    }
+    return false;
+  }
+
+  /// Returns true when the current storage directory contains non-marker files
+  /// or folders (i.e. existing downloads or local library data).
+  Future<bool> hasExistingDownloads() async {
+    return _hasUserContents(directory);
+  }
+
+  bool isSameStoragePath(String otherPath) {
+    return path_utils.canonicalize(path) == path_utils.canonicalize(otherPath);
+  }
+
+  Future<String> _pickUniqueSiblingLibraryPath(
+    String parentPath, {
+    bool skipBaseName = false,
   }) async {
+    if (!skipBaseName) {
+      final base = Directory(
+        FilePath.join(parentPath, defaultLibraryFolderName),
+      );
+      if (!await base.exists()) return base.path;
+    }
+    for (var i = 2; i <= 999; i++) {
+      final candidate = Directory(
+        FilePath.join(parentPath, '$defaultLibraryFolderName ($i)'),
+      );
+      if (!await candidate.exists()) return candidate.path;
+    }
+    return FilePath.join(
+      parentPath,
+      '$defaultLibraryFolderName (${DateTime.now().millisecondsSinceEpoch})',
+    );
+  }
+
+  /// Inspects a user-selected directory to decide whether to offer adopting
+  /// an existing library or creating an isolated `VeneraPrime` directory.
+  Future<StorageDirectoryInspection> inspectStorageTarget(
+    String selectedPath,
+  ) async {
+    final selectedDir = Directory(selectedPath);
+    if (!await selectedDir.exists()) {
+      throw const FileSystemException('Directory does not exist');
+    }
+    final isDefaultNamed = selectedDir.name == defaultLibraryFolderName;
+    final hasContents = await _hasUserContents(selectedDir);
+    String? existingLibraryPath;
+
+    if (await _looksLikeExistingLibrary(selectedDir)) {
+      existingLibraryPath = selectedPath;
+    } else if (!isDefaultNamed) {
+      final childDefault = Directory(
+        FilePath.join(selectedPath, defaultLibraryFolderName),
+      );
+      if (await childDefault.exists() && await _hasUserContents(childDefault)) {
+        existingLibraryPath = childDefault.path;
+      }
+    }
+
+    final String suggestedNewPath;
+    if (isDefaultNamed && !hasContents) {
+      // Selected an empty VeneraPrime folder: use it directly without
+      // escaping the folder or creating a numbered sibling.
+      suggestedNewPath = selectedPath;
+    } else if (isDefaultNamed && selectedPath.startsWith('android://')) {
+      // SAF only grants write permission inside the selected tree, so avoid
+      // nesting an identical VeneraPrime/VeneraPrime child directory.
+      suggestedNewPath = await _pickUniqueSiblingLibraryPath(
+        selectedPath,
+        skipBaseName: true,
+      );
+    } else {
+      final parentForNew = isDefaultNamed
+          ? path_utils.dirname(selectedPath)
+          : selectedPath;
+      suggestedNewPath = await _pickUniqueSiblingLibraryPath(parentForNew);
+    }
+
+    return StorageDirectoryInspection(
+      selectedPath: selectedPath,
+      isSelectedNamedDefault: isDefaultNamed,
+      hasUserContents: hasContents,
+      existingLibraryPath: existingLibraryPath,
+      suggestedNewPath: suggestedNewPath,
+    );
+  }
+
+  /// Switches storage path to an existing library directory without copying,
+  /// deleting, renaming, or creating numbered sibling directories.
+  Future<String?> switchToExistingLibrary(String existingPath) async {
     if (_changingPath) {
       return "Storage path change already in progress";
     }
-    var newDir = Directory(newPath);
-    if (!await newDir.exists()) {
+    final targetDir = Directory(existingPath);
+    if (!await targetDir.exists()) {
       return "Directory does not exist";
     }
     final sourcePath = path_utils.canonicalize(path);
-    final destinationPath = path_utils.canonicalize(newPath);
+    final destinationPath = path_utils.canonicalize(existingPath);
     if (sourcePath == destinationPath) {
       return null;
     }
@@ -339,14 +523,189 @@ class LocalManager with ChangeNotifier {
       return 'Please finish or cancel downloads before changing the storage path'
           .tl;
     }
+    _changingPath = true;
+    try {
+      if (App.isAndroid && !await targetDir.joinFile('.nomedia').exists()) {
+        await targetDir.joinFile('.nomedia').create();
+      }
+      // Scan the target library BEFORE changing path or modifying local.db so
+      // any SAF/IO failure leaves the previous path and database rows intact.
+      final scanned = await _scanLibraryDirectory(
+        rootPath: existingPath,
+        ignoreRelativeExisting: true,
+      );
+      if (scanned.canceled) {
+        return "Directory does not exist";
+      }
+      await atomicWriteString(
+        File(FilePath.join(App.dataPath, 'local_path')),
+        existingPath,
+      );
+      path = existingPath;
+      _replaceRelativeLibraryRecords(scanned.pendingUpserts);
+      notifyListeners();
+      return null;
+    } catch (e, s) {
+      Log.error("IO", e, s);
+      return e.toString();
+    } finally {
+      _changingPath = false;
+    }
+  }
+
+  static Future<_DirectoryStats> _walkDirectoryStats(String rootPath) async {
+    var files = 0;
+    var bytes = 0;
+    Future<void> walk(Directory dir) async {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          if (_isIgnoredMarkerFile(entity.name)) continue;
+          files++;
+          bytes += await File(entity.path).length();
+        } else if (entity is Directory) {
+          await walk(entity);
+        } else {
+          throw FileSystemException(
+            'Unsupported filesystem entry during verification',
+            entity.path,
+          );
+        }
+      }
+    }
+
+    await walk(Directory(rootPath));
+    return _DirectoryStats(files, bytes);
+  }
+
+  Future<_DirectoryStats> _measureDirectory(Directory root) async {
+    final rootPath = root.path;
+    final isSaf = rootPath.startsWith('android://');
+    // Keep custom unit-test IOOverrides working on the current isolate while
+    // still running production local paths off the UI isolate.
+    if (!isSaf && hasCustomIOOverrides) {
+      return _walkDirectoryStats(rootPath);
+    }
+    return Isolate.run(() async {
+      if (isSaf) {
+        await SAFTaskWorker().init();
+        try {
+          return await overrideIO(() => _walkDirectoryStats(rootPath));
+        } finally {
+          SAFTaskWorker().dispose();
+        }
+      }
+      return _walkDirectoryStats(rootPath);
+    });
+  }
+
+  Future<void> _deleteDirectoryContentsOffMain(
+    Directory dir, {
+    required bool removeEmptyDefaultShell,
+  }) async {
+    final dirPath = dir.path;
+    final isSaf = dirPath.startsWith('android://');
+    if (!isSaf && hasCustomIOOverrides) {
+      await dir.deleteContents(recursive: true);
+      if (removeEmptyDefaultShell &&
+          await dir.exists() &&
+          await dir.list(followLinks: false).isEmpty) {
+        await dir.delete();
+      }
+      return;
+    }
+    await Isolate.run(() async {
+      Future<void> clean() async {
+        final target = Directory(dirPath);
+        if (!await target.exists()) return;
+        await for (final entity in target.list(followLinks: false)) {
+          await entity.delete(recursive: true);
+        }
+        if (removeEmptyDefaultShell &&
+            await target.exists() &&
+            await target.list(followLinks: false).isEmpty) {
+          await target.delete();
+        }
+      }
+
+      if (isSaf) {
+        await SAFTaskWorker().init();
+        try {
+          await overrideIO(clean);
+        } finally {
+          SAFTaskWorker().dispose();
+        }
+      } else {
+        await clean();
+      }
+    });
+  }
+
+  Future<void> _rollbackTargetDirectory(
+    Directory newDir, {
+    required bool createdTargetDirectory,
+  }) async {
+    try {
+      if (createdTargetDirectory) {
+        if (await newDir.exists()) {
+          await newDir.delete(recursive: true);
+        }
+      } else {
+        await newDir.deleteContents(recursive: true);
+      }
+    } catch (error, stack) {
+      Log.warning('IO', 'Failed to clean incomplete migration target: $error');
+      Log.error('IO', error, stack);
+    }
+  }
+
+  /// Migrates storage contents to [newPath], verifies file counts and byte
+  /// totals before committing the path switch, and reports old-directory
+  /// cleanup failures instead of ignoring them silently.
+  Future<StorageMigrationResult> migrateStoragePath(
+    String newPath, {
+    String? confirmedUnavailablePath,
+    bool createdTargetDirectory = false,
+    bool createTargetIfMissing = false,
+    CopyProgressCallback? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    if (_changingPath) {
+      return const StorageMigrationResult(
+        error: "Storage path change already in progress",
+      );
+    }
+    var newDir = Directory(newPath);
+    final sourcePath = path_utils.canonicalize(path);
+    final destinationPath = path_utils.canonicalize(newPath);
+    if (sourcePath == destinationPath) {
+      return StorageMigrationResult(finalPath: newPath, switched: true);
+    }
+    if (downloadingTasks.isNotEmpty) {
+      if (createdTargetDirectory &&
+          !path_utils.isWithin(sourcePath, destinationPath)) {
+        await _rollbackTargetDirectory(newDir, createdTargetDirectory: true);
+      }
+      return StorageMigrationResult(
+        error:
+            'Please finish or cancel downloads before changing the storage path'
+                .tl,
+      );
+    }
     if (path_utils.isWithin(sourcePath, destinationPath)) {
-      return "New storage path cannot be inside the current storage path";
+      return const StorageMigrationResult(
+        error: "New storage path cannot be inside the current storage path",
+      );
     }
-    if (path_utils.isWithin(destinationPath, sourcePath)) {
-      return 'New storage path cannot contain the current storage path';
+    var ownsTargetDir = createdTargetDirectory;
+    if (!await newDir.exists()) {
+      if (!createTargetIfMissing) {
+        return const StorageMigrationResult(error: "Directory does not exist");
+      }
+      await newDir.create(recursive: true);
+      ownsTargetDir = true;
     }
-    if (!await newDir.list().isEmpty) {
-      return "Directory is not empty";
+    if (await _hasUserContents(newDir)) {
+      return const StorageMigrationResult(error: "Directory is not empty");
     }
     _changingPath = true;
     var copied = false;
@@ -354,28 +713,57 @@ class LocalManager with ChangeNotifier {
       final oldDirectory = directory;
       final migrate = await oldDirectory.exists();
       if (!migrate && confirmedUnavailablePath != oldDirectory.path) {
-        return 'Directory does not exist';
+        if (ownsTargetDir) {
+          await _rollbackTargetDirectory(newDir, createdTargetDirectory: true);
+        }
+        return const StorageMigrationResult(error: 'Directory does not exist');
       }
-      if (isCancelled?.call() == true) return 'Migration cancelled'.tl;
+      if (isCancelled?.call() == true) {
+        await _rollbackTargetDirectory(
+          newDir,
+          createdTargetDirectory: ownsTargetDir,
+        );
+        return StorageMigrationResult(error: 'Migration cancelled'.tl);
+      }
+      _DirectoryStats? expectedStats;
       try {
         if (migrate) {
+          expectedStats = await _measureDirectory(oldDirectory);
           await copyDirectoryIsolate(
             oldDirectory,
             newDir,
             onProgress: onProgress,
             isCancelled: isCancelled,
           );
+          final actualStats = await _measureDirectory(newDir);
+          if (actualStats.files != expectedStats.files ||
+              actualStats.bytes != expectedStats.bytes) {
+            await _rollbackTargetDirectory(
+              newDir,
+              createdTargetDirectory: ownsTargetDir,
+            );
+            return StorageMigrationResult(
+              error:
+                  'Migration verification failed (source: ${expectedStats.files} files / ${expectedStats.bytes} bytes, target: ${actualStats.files} files / ${actualStats.bytes} bytes). Original folder has been kept.',
+            );
+          }
         }
       } on CopyCancelledException {
-        try {
-          await newDir.deleteContents(recursive: true);
-        } catch (_) {}
-        return 'Migration cancelled'.tl;
-      } catch (e) {
-        try {
-          await newDir.deleteContents(recursive: true);
-        } catch (_) {}
-        rethrow;
+        await _rollbackTargetDirectory(
+          newDir,
+          createdTargetDirectory: ownsTargetDir,
+        );
+        return StorageMigrationResult(error: 'Migration cancelled'.tl);
+      } catch (e, s) {
+        Log.error("IO", e, s);
+        await _rollbackTargetDirectory(
+          newDir,
+          createdTargetDirectory: ownsTargetDir,
+        );
+        return StorageMigrationResult(
+          error:
+              'Migration failed or could not be verified: $e. Original folder has been kept.',
+        );
       }
       if (App.isAndroid && !await newDir.joinFile('.nomedia').exists()) {
         await newDir.joinFile('.nomedia').create();
@@ -387,18 +775,28 @@ class LocalManager with ChangeNotifier {
       copied = true;
       path = newPath;
       notifyListeners();
-      // The new location is committed. A locked old file on Windows must not
-      // leave the running app pointing at a partially deleted old directory.
-      try {
-        if (migrate) await oldDirectory.deleteContents(recursive: true);
-      } catch (error, stack) {
-        Log.warning(
-          'IO',
-          'Storage moved; old directory cleanup failed: $error',
-        );
-        Log.error('IO', error, stack);
+
+      // Only clean the old directory after copy + verification + commit succeed.
+      String? cleanupWarning;
+      if (migrate) {
+        try {
+          await _deleteDirectoryContentsOffMain(
+            oldDirectory,
+            removeEmptyDefaultShell:
+                oldDirectory.name == defaultLibraryFolderName,
+          );
+        } catch (error, stack) {
+          cleanupWarning =
+              'Storage path switched to the new folder, but cleaning the old folder failed: $error. Please review the old folder manually.';
+          Log.warning('IO', cleanupWarning);
+          Log.error('IO', error, stack);
+        }
       }
-      return null;
+      return StorageMigrationResult(
+        finalPath: newPath,
+        switched: true,
+        cleanupWarning: cleanupWarning,
+      );
     } catch (e, s) {
       if (!copied) {
         // Never leave a half-copied tree behind: a later adoption would
@@ -413,10 +811,32 @@ class LocalManager with ChangeNotifier {
         }
       }
       Log.error("IO", e, s);
-      return e.toString();
+      return StorageMigrationResult(error: e.toString());
     } finally {
       _changingPath = false;
     }
+  }
+
+  // return error message if failed
+  Future<String?> setNewPath(
+    String newPath, {
+    String? confirmedUnavailablePath,
+    bool createdTargetDirectory = false,
+    CopyProgressCallback? onProgress,
+    bool Function()? isCancelled,
+    void Function(String warning)? onWarning,
+  }) async {
+    final result = await migrateStoragePath(
+      newPath,
+      confirmedUnavailablePath: confirmedUnavailablePath,
+      createdTargetDirectory: createdTargetDirectory,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+    if (result.cleanupWarning != null) {
+      onWarning?.call(result.cleanupWarning!);
+    }
+    return result.error;
   }
 
   /// Changes the local library root.
@@ -885,6 +1305,22 @@ class LocalManager with ChangeNotifier {
     }
   }
 
+  void _replaceRelativeLibraryRecords(List<LocalComic> comics) {
+    _db.execute('BEGIN;');
+    try {
+      _db.execute(
+        r"DELETE FROM comics WHERE instr(directory, '/') = 0 AND instr(directory, '\') = 0;",
+      );
+      for (final comic in comics) {
+        _upsertComicRow(comic);
+      }
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
   void remove(String id, ComicType comicType) async {
     _db.execute('DELETE FROM comics WHERE id = ? AND comic_type = ?;', [
       id,
@@ -1032,9 +1468,58 @@ class LocalManager with ChangeNotifier {
     bool Function()? isCanceled,
     void Function(int processed, int total)? onProgress,
   }) async {
-    final root = Directory(path);
+    final result = await _scanLibraryDirectory(
+      rootPath: path,
+      ignoreRelativeExisting: false,
+      isCanceled: isCanceled,
+      onProgress: onProgress,
+    );
+    if (result.canceled) {
+      if (result.pendingUpserts.isNotEmpty) {
+        _upsertComicsBatch(result.pendingUpserts);
+        notifyListeners();
+      }
+      return LocalRefreshResult(
+        result.discovered,
+        result.updated,
+        result.missing,
+        true,
+      );
+    }
+    _upsertComicsBatch(result.pendingUpserts);
+    notifyListeners();
+    return LocalRefreshResult(
+      result.discovered,
+      result.updated,
+      result.missing,
+      false,
+    );
+  }
+
+  Future<
+    ({
+      List<LocalComic> pendingUpserts,
+      int discovered,
+      int updated,
+      int missing,
+      bool canceled,
+    })
+  >
+  _scanLibraryDirectory({
+    required String rootPath,
+    required bool ignoreRelativeExisting,
+    bool Function()? isCanceled,
+    void Function(int processed, int total)? onProgress,
+  }) async {
+    final root = Directory(rootPath);
     if (!await root.exists()) {
-      return const LocalRefreshResult(0, 0, 0, true);
+      return (
+        pendingUpserts: const <LocalComic>[],
+        discovered: 0,
+        updated: 0,
+        missing: 0,
+        canceled: true,
+      );
     }
     final comicDirs = <Directory>[];
     final seenCanonicalDirs = <String>{};
@@ -1049,7 +1534,13 @@ class LocalManager with ChangeNotifier {
 
     await for (final entity in root.list()) {
       if (isCanceled?.call() == true) {
-        return const LocalRefreshResult(0, 0, 0, true);
+        return (
+          pendingUpserts: const <LocalComic>[],
+          discovered: 0,
+          updated: 0,
+          missing: 0,
+          canceled: true,
+        );
       }
       if (entity is! Directory || await _isSymlink(entity)) {
         continue;
@@ -1065,7 +1556,10 @@ class LocalManager with ChangeNotifier {
     var discovered = 0;
     var updated = 0;
     var missing = 0;
-    final allExisting = getComics(LocalSortType.timeDesc);
+    final allExisting = getComics(LocalSortType.timeDesc).where((comic) {
+      if (!ignoreRelativeExisting) return true;
+      return comic.directory.contains('/') || comic.directory.contains('\\');
+    }).toList();
     final known = <String, LocalComic>{
       for (final comic in allExisting)
         path_utils.canonicalize(comic.baseDir): comic,
@@ -1081,11 +1575,13 @@ class LocalManager with ChangeNotifier {
 
     for (var i = 0; i < total; i++) {
       if (isCanceled?.call() == true) {
-        if (pendingUpserts.isNotEmpty) {
-          _upsertComicsBatch(pendingUpserts);
-          notifyListeners();
-        }
-        return LocalRefreshResult(discovered, updated, missing, true);
+        return (
+          pendingUpserts: pendingUpserts,
+          discovered: discovered,
+          updated: updated,
+          missing: missing,
+          canceled: true,
+        );
       }
 
       final entity = comicDirs[i];
@@ -1105,11 +1601,13 @@ class LocalManager with ChangeNotifier {
       var chapterPageCount = 0;
       for (final child in scanned.candidateChapters) {
         if (isCanceled?.call() == true) {
-          if (pendingUpserts.isNotEmpty) {
-            _upsertComicsBatch(pendingUpserts);
-            notifyListeners();
-          }
-          return LocalRefreshResult(discovered, updated, missing, true);
+          return (
+            pendingUpserts: pendingUpserts,
+            discovered: discovered,
+            updated: updated,
+            missing: missing,
+            canceled: true,
+          );
         }
         final chapterImages = await _scanChapterImages(child);
         final firstImage = chapterImages.first;
@@ -1213,8 +1711,6 @@ class LocalManager with ChangeNotifier {
       }
     }
 
-    _upsertComicsBatch(pendingUpserts);
-
     for (final entry in known.entries) {
       if (seenCanonicalDirs.contains(entry.key)) continue;
       if (!await Directory(entry.value.baseDir).exists()) {
@@ -1222,8 +1718,13 @@ class LocalManager with ChangeNotifier {
       }
       await yieldFrameIfNeeded();
     }
-    notifyListeners();
-    return LocalRefreshResult(discovered, updated, missing, false);
+    return (
+      pendingUpserts: pendingUpserts,
+      discovered: discovered,
+      updated: updated,
+      missing: missing,
+      canceled: false,
+    );
   }
 
   bool _metadataBackfillAttempted = false;
@@ -1608,10 +2109,145 @@ class LocalManager with ChangeNotifier {
 
   List<DownloadTask> downloadingTasks = [];
 
+  bool isDownloadQueuePaused = false;
+
+  int get maxConcurrentDownloads {
+    final value = appdata.settings['maxConcurrentDownloads'];
+    if (value is! num || !value.isFinite) return 5;
+    return value.toInt().clamp(1, 6);
+  }
+
   bool isDownloading(String id, ComicType type) {
-    return downloadingTasks.any(
-      (element) => element.id == id && element.comicType == type,
+    return findDownloadingTask(id, type) != null;
+  }
+
+  DownloadTask? findDownloadingTask(String id, ComicType type) {
+    for (final task in downloadingTasks) {
+      if (task.id == id && task.comicType == type) return task;
+    }
+    return null;
+  }
+
+  void scheduleDownloads() {
+    if (downloadingTasks.isEmpty) {
+      notifyListeners();
+      return;
+    }
+    if (_changingPath) {
+      notifyListeners();
+      return;
+    }
+    final entries = [
+      for (final task in downloadingTasks)
+        DownloadQueueEntry(
+          sourceKey: task.sourceKey,
+          isRunning: task.isRunning,
+          isBlocked: task.isBlocked,
+        ),
+    ];
+    final toStart = selectDownloadsToStart(
+      entries,
+      maxConcurrent: maxConcurrentDownloads,
+      globalPaused: isDownloadQueuePaused,
     );
+    for (final index in toStart) {
+      downloadingTasks[index].resume();
+    }
+    notifyListeners();
+  }
+
+  void _persistDownloadQueuePaused() {
+    appdata.implicitData['downloadQueuePaused'] = isDownloadQueuePaused;
+    appdata.writeImplicitData();
+  }
+
+  void pauseAllDownloads() {
+    isDownloadQueuePaused = true;
+    _persistDownloadQueuePaused();
+    for (final task in downloadingTasks) {
+      if (task.isRunning) {
+        task.pause();
+      }
+    }
+    saveCurrentDownloadingTasks();
+    notifyListeners();
+  }
+
+  /// Ensures comic sources (and persisted download tasks restored after them)
+  /// have finished initializing before inspecting [downloadingTasks].
+  Future<bool> ensureDownloadQueueReady() async {
+    final sources = ComicSourceManager();
+    if (!sources.isReady) {
+      try {
+        await ensureComicSourcesInitialized();
+      } catch (e, s) {
+        Log.error('Download', 'Failed to initialize comic sources: $e', s);
+        return false;
+      }
+    }
+    return sources.isReady;
+  }
+
+  Future<void> retryAllErroredDownloads() async {
+    if (_changingPath) return;
+    isDownloadQueuePaused = false;
+    _persistDownloadQueuePaused();
+    final cleanups = <Future<void>>[];
+    for (final task in downloadingTasks.toList()) {
+      if (task.isError) {
+        cleanups.add(task.retryAllFailures(startImmediately: false));
+      }
+    }
+    if (cleanups.isNotEmpty) {
+      await Future.wait(cleanups);
+    }
+    if (_changingPath) return;
+    await saveCurrentDownloadingTasks();
+    scheduleDownloads();
+  }
+
+  void resumeAllDownloads() {
+    if (_changingPath) return;
+    isDownloadQueuePaused = false;
+    _persistDownloadQueuePaused();
+    var hasRunnableNonError = false;
+    for (final task in downloadingTasks) {
+      task.clearManualPause();
+      if (!task.isError) {
+        hasRunnableNonError = true;
+      }
+    }
+    if (!hasRunnableNonError && downloadingTasks.any((t) => t.isError)) {
+      unawaited(retryAllErroredDownloads());
+      return;
+    }
+    saveCurrentDownloadingTasks();
+    scheduleDownloads();
+  }
+
+  void pauseTaskManually(DownloadTask task) {
+    if (!downloadingTasks.contains(task)) return;
+    task.pauseManually();
+    saveCurrentDownloadingTasks();
+    scheduleDownloads();
+  }
+
+  /// Starts a single task regardless of [maxConcurrentDownloads] and global
+  /// pause. Any other running task from the same source yields (paused, not
+  /// removed from the queue).
+  void startTaskManually(DownloadTask task) {
+    if (_changingPath || !downloadingTasks.contains(task)) return;
+    task.clearManualPause();
+    for (final other in downloadingTasks) {
+      if (!identical(other, task) &&
+          other.sourceKey == task.sourceKey &&
+          other.isRunning) {
+        other.pause();
+      }
+    }
+    task.resume();
+    saveCurrentDownloadingTasks();
+    notifyListeners();
   }
 
   Future<Directory> findValidDirectory(
@@ -1650,33 +2286,44 @@ class LocalManager with ChangeNotifier {
     }
     task.completeBackgroundTask();
     notifyListeners();
-    downloadingTasks.firstOrNull?.resume();
+    scheduleDownloads();
   }
 
   void removeTask(DownloadTask task) {
     downloadingTasks.remove(task);
     notifyListeners();
     saveCurrentDownloadingTasks();
+    scheduleDownloads();
   }
 
   void moveToFirst(DownloadTask task) {
-    if (downloadingTasks.first != task) {
-      var shouldResume = !downloadingTasks.first.isPaused;
-      downloadingTasks.first.pause();
-      downloadingTasks.remove(task);
-      downloadingTasks.insert(0, task);
-      notifyListeners();
-      saveCurrentDownloadingTasks();
-      if (shouldResume) {
-        downloadingTasks.first.resume();
+    if (downloadingTasks.isEmpty || downloadingTasks.first == task) return;
+    final index = downloadingTasks.indexOf(task);
+    if (index < 0) return;
+    if (!isDownloadQueuePaused && !task.isBlocked && !_changingPath) {
+      final otherSameSourceRunning = downloadingTasks
+          .where(
+            (other) =>
+                !identical(other, task) &&
+                other.sourceKey == task.sourceKey &&
+                other.isRunning,
+          )
+          .toList();
+      for (final other in otherSameSourceRunning) {
+        other.pause();
       }
     }
+    downloadingTasks.removeAt(index);
+    downloadingTasks.insert(0, task);
+    notifyListeners();
+    saveCurrentDownloadingTasks();
+    scheduleDownloads();
   }
 
   void retryTask(DownloadTask task) {
-    if (!downloadingTasks.contains(task) || !task.isError) return;
-    moveToFirst(task);
-    task.resume();
+    if (!downloadingTasks.contains(task)) return;
+    if (!task.isError && task.failures.isEmpty) return;
+    task.retryAllFailures();
   }
 
   Future<void> _taskSaveTail = Future<void>.value();
@@ -1708,6 +2355,7 @@ class LocalManager with ChangeNotifier {
   }
 
   void restoreDownloadingTasks() {
+    isDownloadQueuePaused = appdata.implicitData['downloadQueuePaused'] == true;
     var file = File(FilePath.join(App.dataPath, 'downloading_tasks.json'));
     if (file.existsSync()) {
       try {
@@ -1735,6 +2383,12 @@ class LocalManager with ChangeNotifier {
         Log.error("LocalManager", "Failed to restore downloading tasks: $e");
       }
     }
+    if (appdata.settings['autoResumeDownloadsOnStartup'] == true &&
+        downloadingTasks.isNotEmpty) {
+      // Respect explicit global Pause All (isDownloadQueuePaused) and per-task
+      // manualPaused/isError states inside scheduleDownloads().
+      scheduleDownloads();
+    }
   }
 
   void addTask(DownloadTask task) => addTasks([task]);
@@ -1759,15 +2413,24 @@ class LocalManager with ChangeNotifier {
   }
 
   int addTasks(Iterable<DownloadTask> tasks) {
+    if (_changingPath) {
+      Log.warning(
+        "LocalManager",
+        "Ignored adding download tasks while storage path change is in progress.",
+      );
+      return 0;
+    }
     final additions = tasks.toSet()..removeAll(downloadingTasks);
     if (additions.isEmpty) return 0;
     downloadingTasks.addAll(additions);
     for (final task in additions) {
       task.trackBackgroundTask(queued: true);
     }
+    isDownloadQueuePaused = false;
+    _persistDownloadQueuePaused();
     notifyListeners();
     saveCurrentDownloadingTasks();
-    downloadingTasks.first.resume();
+    scheduleDownloads();
     return additions.length;
   }
 
@@ -1926,74 +2589,83 @@ class LocalManager with ChangeNotifier {
     SendPort progress,
   ) => Isolate.run(() async {
     var errors = <String>[];
-    await SAFTaskWorker().init();
-    await overrideIO(() async {
-      var completed = 0;
-      for (var path in paths) {
-        var dir = Directory(path);
-        try {
-          final target = path_utils.canonicalize(path);
-          var current = target;
-          final saf = root.startsWith('android://');
-          var safe = saf
-              ? _isSafChild(root, path)
-              : target != root && path_utils.isWithin(root, target);
-          while (safe && !saf) {
-            if (FileSystemEntity.typeSync(current, followLinks: false) ==
-                FileSystemEntityType.link) {
-              safe = false;
-              break;
+    final saf = root.startsWith('android://');
+    final needsSaf = saf || paths.any((path) => path.startsWith('android://'));
+    if (needsSaf) {
+      await SAFTaskWorker().init();
+    }
+    try {
+      await overrideIO(() async {
+        var completed = 0;
+        for (var path in paths) {
+          var dir = Directory(path);
+          try {
+            final target = path_utils.canonicalize(path);
+            var current = target;
+            var safe = saf
+                ? _isSafChild(root, path)
+                : target != root && path_utils.isWithin(root, target);
+            while (safe && !saf) {
+              if (FileSystemEntity.typeSync(current, followLinks: false) ==
+                  FileSystemEntityType.link) {
+                safe = false;
+                break;
+              }
+              if (current == root) break;
+              final parent = path_utils.dirname(current);
+              if (parent == current ||
+                  (parent != root && !path_utils.isWithin(root, parent))) {
+                safe = false;
+                break;
+              }
+              current = parent;
             }
-            if (current == root) break;
-            final parent = path_utils.dirname(current);
-            if (parent == current ||
-                (parent != root && !path_utils.isWithin(root, parent))) {
-              safe = false;
-              break;
-            }
-            current = parent;
-          }
-          if (!safe) {
-            throw const FileSystemException(
-              'Refusing to delete a path outside local storage',
-            );
-          }
-          for (var attempt = 0; attempt < 3; attempt++) {
-            if (!await dir.exists()) {
-              break;
-            }
-            if (FileSystemEntity.typeSync(dir.path, followLinks: false) ==
-                FileSystemEntityType.link) {
+            if (!safe) {
               throw const FileSystemException(
-                'Refusing to delete a symbolic link',
+                'Refusing to delete a path outside local storage',
               );
             }
-            try {
-              await dir.delete(recursive: true);
-            } catch (e) {
-              if (attempt == 2) rethrow;
+            for (var attempt = 0; attempt < 3; attempt++) {
+              if (!await dir.exists()) {
+                break;
+              }
+              if (FileSystemEntity.typeSync(dir.path, followLinks: false) ==
+                  FileSystemEntityType.link) {
+                throw const FileSystemException(
+                  'Refusing to delete a symbolic link',
+                );
+              }
+              try {
+                await dir.delete(recursive: true);
+              } catch (e) {
+                if (attempt == 2) rethrow;
+              }
+              if (!await dir.exists()) {
+                break;
+              }
+              await Future.delayed(Duration(milliseconds: 100 * (attempt + 1)));
             }
-            if (!await dir.exists()) {
-              break;
+            if (await dir.exists()) {
+              throw FileSystemException(
+                'Directory still exists after delete retries',
+                dir.path,
+              );
             }
-            await Future.delayed(Duration(milliseconds: 100 * (attempt + 1)));
-          }
-          if (await dir.exists()) {
-            throw FileSystemException(
-              'Directory still exists after delete retries',
-              dir.path,
+          } catch (e, s) {
+            errors.add(
+              "Failed to delete local directory ${dir.path}: "
+              "$e\n${s.toString()}",
             );
+          } finally {
+            progress.send(++completed);
           }
-        } catch (e, s) {
-          errors.add(
-            "Failed to delete local directory ${dir.path}: "
-            "$e\n${s.toString()}",
-          );
-        } finally {
-          progress.send(++completed);
         }
+      });
+    } finally {
+      if (needsSaf) {
+        SAFTaskWorker().dispose();
       }
-    });
+    }
     return errors;
   });
 

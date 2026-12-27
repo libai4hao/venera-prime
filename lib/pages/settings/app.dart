@@ -57,6 +57,301 @@ class _AppSettingsState extends State<AppSettings> {
     }
   }
 
+  Future<void> _adoptSelectedStoragePath(
+    BuildContext context,
+    String path,
+  ) async {
+    final res = await ImportComic.withLibraryLock(
+      () => LocalManager().adoptExistingPath(path),
+    );
+    if (!res.success) {
+      final message = res.errorMessage ?? 'Failed to change local path'.tl;
+      if (context.mounted) context.showMessage(message: message);
+      return;
+    }
+    if (!context.mounted) return;
+    context.showMessage(message: "Path set successfully".tl);
+    setState(() {});
+    final adoption = res.data;
+    if (adoption.conflicts.isNotEmpty) {
+      await context.to(
+        () => LocalRestoreConflictsPage(
+          conflicts: adoption.conflicts,
+          previousRoot: adoption.previousPath,
+        ),
+      );
+    }
+  }
+
+  Future<void> _applyStoragePath(
+    BuildContext context,
+    String result, {
+    bool isDefaultTarget = false,
+  }) async {
+    String? missing;
+    try {
+      final old = LocalManager().directory;
+      if (!await old.exists()) {
+        if (!context.mounted) return;
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              'Previous folder unavailable. Switch without moving files?'.tl,
+            ),
+            content: Text(old.path),
+            actions: [
+              for (final yes in [false, true])
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, yes),
+                  child: Text((yes ? 'Continue' : 'Cancel').tl),
+                ),
+            ],
+          ),
+        );
+        if (proceed != true) return;
+        missing = old.path;
+      }
+    } catch (error) {
+      if (context.mounted) {
+        context.showMessage(message: error.toString());
+      }
+      return;
+    }
+
+    String targetPath;
+    if (isDefaultTarget) {
+      targetPath = result;
+      final defaultDir = Directory(targetPath);
+      if (await defaultDir.exists()) {
+        StorageDirectoryInspection inspection;
+        try {
+          inspection = await LocalManager().inspectStorageTarget(targetPath);
+        } catch (error) {
+          if (context.mounted) {
+            context.showMessage(message: error.toString());
+          }
+          return;
+        }
+        if (inspection.hasUserContents) {
+          if (!context.mounted) return;
+          final adopt = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text('Built-in folder already has files'.tl),
+              content: Text(
+                'The default built-in folder already contains files:\n@path\n\nSwitch to it directly without copying or deleting?'
+                    .tlParams({'path': targetPath}),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text('Cancel'.tl),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text('Switch directly'.tl),
+                ),
+              ],
+            ),
+          );
+          if (adopt != true) return;
+          final err = await ImportComic.withLibraryLock(
+            () => LocalManager().switchToExistingLibrary(targetPath),
+          );
+          if (!context.mounted) return;
+          context.showMessage(message: err ?? 'Path set successfully'.tl);
+          if (err == null) setState(() {});
+          return;
+        }
+      }
+    } else {
+      StorageDirectoryInspection inspection;
+      try {
+        inspection = await LocalManager().inspectStorageTarget(result);
+      } catch (error) {
+        if (context.mounted) {
+          context.showMessage(message: error.toString());
+        }
+        return;
+      }
+
+      if (inspection.hasExistingLibrary) {
+        if (!context.mounted) return;
+        final action = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Existing library detected'.tl),
+            content: Text(
+              'An existing library may already be present at:\n@existing\n\nChoose whether to adopt it directly (no copy/delete) or create a new isolated folder:\n@next'
+                  .tlParams({
+                    'existing': inspection.existingLibraryPath!,
+                    'next': inspection.suggestedNewPath,
+                  }),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text('Cancel'.tl),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'create'),
+                child: Text('Create separate folder'.tl),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'adopt'),
+                child: Text('Use existing library'.tl),
+              ),
+            ],
+          ),
+        );
+        if (action == null) return;
+        if (action == 'adopt') {
+          await _adoptSelectedStoragePath(
+            context,
+            inspection.existingLibraryPath!,
+          );
+          return;
+        }
+        targetPath = inspection.suggestedNewPath;
+      } else if (inspection.hasUserContents) {
+        // A folder that already holds downloads is adopted in place without
+        // copying or deleting files; duplicate copies are listed afterwards.
+        await _adoptSelectedStoragePath(context, result);
+        return;
+      } else {
+        // An empty folder is used directly as the new local library root.
+        targetPath = result;
+      }
+    }
+
+    var migrateFiles = true;
+    if (missing == null &&
+        !LocalManager().isSameStoragePath(targetPath) &&
+        await LocalManager().hasExistingDownloads()) {
+      if (!context.mounted) return;
+      final moveChoice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Existing downloads detected'.tl),
+          content: Text(
+            'Existing downloads were found at:\n@old\n\nTarget folder:\n@next\n\nChoose "Migrate" to copy, verify, and clean up the old folder, or "Do not migrate" to switch paths and keep the old files.'
+                .tlParams({'old': LocalManager().path, 'next': targetPath}),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('Cancel'.tl),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'skip'),
+              child: Text('Do not migrate'.tl),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'migrate'),
+              child: Text('Migrate'.tl),
+            ),
+          ],
+        ),
+      );
+      if (moveChoice == null) return;
+      migrateFiles = moveChoice == 'migrate';
+    }
+
+    if (!migrateFiles) {
+      final targetDir = Directory(targetPath);
+      var createdTargetDir = false;
+      try {
+        if (!await targetDir.exists()) {
+          await targetDir.create(recursive: true);
+          createdTargetDir = true;
+        }
+      } catch (error) {
+        if (context.mounted) {
+          context.showMessage(message: error.toString());
+        }
+        return;
+      }
+      final err = await ImportComic.withLibraryLock(
+        () => LocalManager().switchToExistingLibrary(targetPath),
+      );
+      if (err != null && createdTargetDir) {
+        try {
+          if (await targetDir.exists()) {
+            await targetDir.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
+      if (!context.mounted) return;
+      context.showMessage(
+        message:
+            err ??
+            'Path switched. Existing downloads were kept at the old folder.'.tl,
+      );
+      if (err == null) setState(() {});
+      return;
+    }
+
+    var cancelled = false;
+    var loadingDialog = showLoadingDialog(
+      App.rootContext,
+      allowBackground: true,
+      withProgress: true,
+      taskKey: 'storage-migration',
+      onCancel: targetPath.startsWith('android://')
+          ? () => cancelled = true
+          : null,
+      message: "Set New Storage Path".tl,
+    );
+    String? cleanupWarning;
+    try {
+      final res = await ImportComic.withLibraryLock(
+        () => LocalManager().migrateStoragePath(
+          targetPath,
+          confirmedUnavailablePath: missing,
+          createTargetIfMissing: true,
+          isCancelled: () => cancelled,
+          onProgress: (completedFiles, totalFiles, completedBytes, totalBytes) {
+            if (totalFiles > 0) {
+              loadingDialog.setProgress(completedFiles / totalFiles);
+              loadingDialog.setMessage(
+                '${"Set New Storage Path".tl} ($completedFiles/$totalFiles · ${bytesToReadableString(completedBytes)}/${bytesToReadableString(totalBytes)})',
+              );
+            }
+          },
+        ),
+      );
+      if (!res.isSuccess) loadingDialog.fail(res.error!);
+      cleanupWarning = res.cleanupWarning;
+      if (context.mounted) {
+        context.showMessage(message: res.error ?? "Path set successfully".tl);
+        if (res.switched) setState(() {});
+      }
+    } catch (error) {
+      loadingDialog.fail(error);
+      if (context.mounted) {
+        context.showMessage(message: error.toString());
+      }
+    } finally {
+      loadingDialog.close();
+    }
+    if (cleanupWarning != null && App.rootContext.mounted) {
+      await showDialog<void>(
+        context: App.rootContext,
+        builder: (ctx) => AlertDialog(
+          title: Text('Old folder cleanup failed'.tl),
+          content: SelectableText(cleanupWarning!),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Close'.tl),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SmoothCustomScrollView(
@@ -69,13 +364,13 @@ class _AppSettingsState extends State<AppSettings> {
           subtitle: "Hiding the button does not stop background tasks.".tl,
         ).toSliver(),
         ListTile(
-          title: Text("Background tasks".tl),
+          title: HighlightedText(text: "Background tasks".tl),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => showBackgroundTasks(context),
         ).toSliver(),
         _SettingPartTitle(title: "Data".tl, icon: Icons.storage),
         ListTile(
-          title: Text("Storage Path for local comics".tl),
+          title: HighlightedText(text: "Storage Path for local comics".tl),
           subtitle: Text(LocalManager().path, softWrap: false),
           trailing: IconButton(
             icon: const Icon(Icons.copy),
@@ -109,93 +404,29 @@ class _AppSettingsState extends State<AppSettings> {
               return;
             }
             if (result == null) return;
-            String? missing;
-            try {
-              final old = LocalManager().directory;
-              if (!await old.exists()) {
-                if (!context.mounted) return;
-                final proceed = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: Text(
-                      'Previous folder unavailable. Switch without moving files?'
-                          .tl,
-                    ),
-                    content: Text(old.path),
-                    actions: [
-                      for (final yes in [false, true])
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, yes),
-                          child: Text((yes ? 'Continue' : 'Cancel').tl),
-                        ),
-                    ],
-                  ),
-                );
-                if (proceed != true) return;
-                missing = old.path;
-              }
-            } catch (error) {
-              if (context.mounted) {
-                context.showMessage(message: error.toString());
-              }
+            await _applyStoragePath(context, result);
+          },
+        ).toSliver(),
+        _CallbackSetting(
+          title: "Restore default storage path".tl,
+          subtitle:
+              "Switch back to the app's built-in storage folder (faster downloads, cleared on uninstall)."
+                  .tl,
+          actionTitle: "Restore".tl,
+          callback: () async {
+            final defaultPath = await LocalManager().findDefaultPath();
+            if (!context.mounted) return;
+            if (LocalManager().isSameStoragePath(defaultPath)) {
+              context.showMessage(
+                message: "Already using default storage path".tl,
+              );
               return;
             }
-            var cancelled = false;
-            var loadingDialog = showLoadingDialog(
-              App.rootContext,
-              allowBackground: true,
-              withProgress: true,
-              taskKey: 'storage-migration',
-              onCancel: result.startsWith('android://')
-                  ? () => cancelled = true
-                  : null,
-              message: "Set New Storage Path".tl,
+            await _applyStoragePath(
+              context,
+              defaultPath,
+              isDefaultTarget: true,
             );
-            try {
-              final res = await ImportComic.withLibraryLock(
-                () => LocalManager().changeStoragePath(
-                  result!,
-                  confirmedUnavailablePath: missing,
-                  isCancelled: () => cancelled,
-                  onProgress:
-                      (completedFiles, totalFiles, completedBytes, totalBytes) {
-                        if (totalFiles > 0) {
-                          loadingDialog.setProgress(
-                            completedFiles / totalFiles,
-                          );
-                          loadingDialog.setMessage(
-                            '${"Set New Storage Path".tl} ($completedFiles/$totalFiles · ${bytesToReadableString(completedBytes)}/${bytesToReadableString(totalBytes)})',
-                          );
-                        }
-                      },
-                ),
-              );
-              if (!res.success) {
-                loadingDialog.fail(res.errorMessage!);
-                if (!context.mounted) return;
-                context.showMessage(message: res.errorMessage!);
-                return;
-              }
-              final adoption = res.data;
-              if (!context.mounted) return;
-              context.showMessage(message: "Path set successfully".tl);
-              setState(() {});
-              if (adoption.conflicts.isNotEmpty) {
-                await context.to(
-                  () => LocalRestoreConflictsPage(
-                    conflicts: adoption.conflicts,
-                    previousRoot: adoption.previousPath,
-                  ),
-                );
-              }
-            } catch (error) {
-              loadingDialog.fail(error);
-              if (context.mounted) {
-                context.showMessage(message: error.toString());
-              }
-            } finally {
-              loadingDialog.close();
-            }
           },
         ).toSliver(),
         _CallbackSetting(
@@ -249,7 +480,7 @@ class _AppSettingsState extends State<AppSettings> {
         ValueListenableBuilder<int>(
           valueListenable: CacheManager().sizeListenable,
           builder: (context, size, _) => ListTile(
-            title: Text("Cache Size".tl),
+            title: HighlightedText(text: "Cache Size".tl),
             subtitle: Text(bytesToReadableString(size)),
           ),
         ).toSliver(),
@@ -271,6 +502,10 @@ class _AppSettingsState extends State<AppSettings> {
             );
             try {
               await CacheManager().clear();
+              // Also drop decoded in-memory images so corrupted/black GPU
+              // textures are not reused until process restart (#49).
+              PaintingBinding.instance.imageCache.clear();
+              PaintingBinding.instance.imageCache.clearLiveImages();
               if (context.mounted) {
                 context.showMessage(message: "Cache cleared".tl);
               }
@@ -368,14 +603,16 @@ class _AppSettingsState extends State<AppSettings> {
             final cacheFile = File(
               FilePath.join(App.cachePath, 'import_data_temp'),
             );
-            var skippedSources = <String>[];
+            var importResult = const ImportAppDataResult();
+            var importedVenera = false;
             try {
               await file.saveTo(cacheFile.path);
               if (file.name.endsWith('picadata')) {
                 await importPicaData(cacheFile);
               } else {
-                skippedSources = await ImportComic.withLibraryLock(
-                  () => importAppData(cacheFile),
+                importedVenera = true;
+                importResult = await ImportComic.withLibraryLock(
+                  () => importAppDataWithReport(cacheFile),
                 );
               }
             } catch (error, stack) {
@@ -389,17 +626,51 @@ class _AppSettingsState extends State<AppSettings> {
               controller.close();
               App.forceRebuild();
             }
-            if (skippedSources.isNotEmpty) {
+            if (importedVenera &&
+                (importResult.settingsReport != null ||
+                    importResult.skippedSources.isNotEmpty)) {
+              final report = importResult.settingsReport;
+              final lines = <String>[];
+              if (report != null) {
+                lines.add(
+                  'Restored settings: @count'.tlParams({
+                    'count': report.restoredCount,
+                  }),
+                );
+                if (report.preservedFields.isNotEmpty) {
+                  lines.add(
+                    'Preserved local fields: @fields'.tlParams({
+                      'fields': report.preservedFields.join(', '),
+                    }),
+                  );
+                }
+                if (report.discardedFields.isNotEmpty) {
+                  lines.add(
+                    'Discarded invalid fields: @fields'.tlParams({
+                      'fields': report.discardedFields.join(', '),
+                    }),
+                  );
+                }
+              }
+              if (importResult.skippedSources.isNotEmpty) {
+                lines.add(
+                  'Skipped empty source scripts: @files'.tlParams({
+                    'files': importResult.skippedSources.join('\n'),
+                  }),
+                );
+              }
               await showDialog<void>(
                 context: App.rootContext,
                 builder: (context) => AlertDialog(
-                  title: Text('Import completed with warnings'.tl),
-                  scrollable: true,
-                  content: SelectableText(
-                    'Skipped empty source scripts: @files'.tlParams({
-                      'files': skippedSources.join('\n'),
-                    }),
+                  title: Text(
+                    (importResult.skippedSources.isNotEmpty ||
+                                (report?.discardedFields.isNotEmpty ?? false)
+                            ? 'Import completed with warnings'
+                            : 'Import completed')
+                        .tl,
                   ),
+                  scrollable: true,
+                  content: SelectableText(lines.join('\n\n')),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.of(context).pop(),
@@ -509,17 +780,156 @@ class _AppSettingsState extends State<AppSettings> {
     if (!mounted || config == null) {
       return;
     }
-    await _applyWebdavQrConfig(config);
-    context.showMessage(message: "WebDAV configuration imported.".tl);
+    await _applyWebdavQrConfig(config, enableAutoSync: false);
     setState(() {});
+    if (!mounted) return;
+    await _promptAndSyncWebdavAfterQr(context, config);
   }
 
-  Future<void> _applyWebdavQrConfig(_WebdavQrConfig config) async {
+  Future<void> _applyWebdavQrConfig(
+    _WebdavQrConfig config, {
+    required bool enableAutoSync,
+  }) async {
     appdata.settings['webdav'] = [config.url, config.user, config.pass];
     appdata.settings['disableSyncFields'] = config.disableSync;
-    appdata.implicitData['webdavAutoSync'] = config.autoSync;
+    appdata.implicitData['webdavAutoSync'] = enableAutoSync && config.autoSync;
     appdata.writeImplicitData();
     await appdata.saveData(false);
+  }
+}
+
+Future<String?> _confirmOverwriteNewerRemote(
+  BuildContext context,
+  String message,
+) {
+  final detail = message.replaceFirst(DataSync.remoteNewerPrefix, '').trim();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text("Remote backup is newer".tl),
+      content: Text(
+        "A newer backup already exists on WebDAV (@detail).\n\nUploading now will advance the version and may prune today's previous backup. Download first to stay safe, or confirm overwrite."
+            .tlParams({'detail': detail}),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: Text("Cancel".tl),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, 'upload'),
+          child: Text("Upload anyway".tl),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, 'download'),
+          child: Text("Download".tl),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<String?> _showWebdavPostScanDialog(BuildContext context, String url) {
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text("WebDAV configuration imported".tl),
+      content: Text(
+        "WebDAV URL:\n@url\n\nChoose whether to upload local data, download remote data, or skip syncing for now."
+            .tlParams({'url': url}),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, 'skip'),
+          child: Text("Skip".tl),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, 'upload'),
+          child: Text("Upload".tl),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, 'download'),
+          child: Text("Download".tl),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<bool> _promptAndSyncWebdavAfterQr(
+  BuildContext context,
+  _WebdavQrConfig config,
+) async {
+  final action = await _showWebdavPostScanDialog(context, config.url);
+  if (!context.mounted) return false;
+  if (action == null || action == 'skip') {
+    appdata.implicitData['webdavAutoSync'] = false;
+    appdata.writeImplicitData();
+    context.showMessage(
+      message:
+          "WebDAV configuration imported (auto-sync paused to prevent overwriting remote backups)."
+              .tl,
+    );
+    return true;
+  }
+  final sync = DataSync();
+  var chosen = action;
+  var allowOverwrite = false;
+  while (true) {
+    final loading = showLoadingDialog(
+      App.rootContext,
+      message:
+          (chosen == 'upload' ? 'Uploading data...' : 'Downloading data...').tl,
+      trackTask: false,
+    );
+    Res<bool> res;
+    try {
+      res = chosen == 'upload'
+          ? await sync.uploadData(
+              force: true,
+              allowOverwriteNewer: allowOverwrite,
+            )
+          : await sync.downloadData();
+    } catch (e) {
+      loading.close();
+      if (context.mounted) {
+        context.showMessage(message: e.toString());
+      }
+      return false;
+    }
+    loading.close();
+    if (!context.mounted) return false;
+    if (res.error &&
+        chosen == 'upload' &&
+        DataSync.isRemoteNewerError(res.errorMessage)) {
+      final decision = await _confirmOverwriteNewerRemote(
+        context,
+        res.errorMessage!,
+      );
+      if (!context.mounted) return false;
+      if (decision == 'download') {
+        chosen = 'download';
+        continue;
+      }
+      if (decision == 'upload') {
+        allowOverwrite = true;
+        continue;
+      }
+      return false;
+    }
+    if (res.error) {
+      context.showMessage(message: res.errorMessage ?? "Sync failed".tl);
+      return false;
+    }
+    if (config.autoSync) {
+      appdata.implicitData['webdavAutoSync'] = true;
+      appdata.writeImplicitData();
+    }
+    context.showMessage(
+      message:
+          (chosen == 'upload' ? 'Upload completed' : 'Download completed').tl,
+    );
+    return true;
   }
 }
 
@@ -770,7 +1180,9 @@ class _LogsPageState extends State<LogsPage> {
         : Log.logs.where((log) => log.level.name == logLevelToShow).toList();
     return Scaffold(
       appBar: Appbar(
-        title: Text("Logs".tl),
+        title: Text(
+          "${'Logs'.tl} (${bytesToReadableString(Log.totalLogSizeBytes())})",
+        ),
         actions: [
           IconButton(
             onPressed: () => setState(() {
@@ -829,6 +1241,10 @@ class _LogsPageState extends State<LogsPage> {
                         message: "Only valid for this run".tl,
                       );
                     },
+                  ),
+                  PopupMenuItem(
+                    child: Text("View error log".tl),
+                    onTap: () => showErrorLogDialog(context),
                   ),
                   PopupMenuItem(
                     child: Text("Export".tl),
@@ -1007,9 +1423,18 @@ class _WebdavSettingState extends State<_WebdavSetting> {
       user = config.user;
       pass = config.pass;
       disableSync = config.disableSync;
-      autoSync = config.autoSync;
+      autoSync = false;
     });
-    context.showMessage(message: "WebDAV configuration imported.".tl);
+    appdata.settings['webdav'] = [config.url, config.user, config.pass];
+    appdata.settings['disableSyncFields'] = config.disableSync;
+    appdata.implicitData['webdavAutoSync'] = false;
+    appdata.writeImplicitData();
+    await appdata.saveData(false);
+    if (!mounted) return;
+    final shouldClose = await _promptAndSyncWebdavAfterQr(context, config);
+    if (shouldClose && mounted) {
+      App.rootPop();
+    }
   }
 
   @override
@@ -1219,6 +1644,14 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                         return;
                       }
 
+                      void restoreOldConfig() {
+                        appdata.settings['webdav'] = oldConfig;
+                        appdata.settings['disableSyncFields'] = oldDisableSync;
+                        appdata.implicitData['webdavAutoSync'] = oldAutoSync;
+                        appdata.writeImplicitData();
+                        appdata.saveData(false);
+                      }
+
                       appdata.settings['webdav'] = [url.trim(), user, pass];
                       appdata.settings['disableSyncFields'] = disableSync;
                       appdata.implicitData['webdavAutoSync'] = autoSync;
@@ -1230,16 +1663,49 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                       var testResult = upload
                           ? await sync.uploadData(force: true)
                           : await sync.downloadData();
-                      if (!mounted) return;
+                      if (!mounted) {
+                        restoreOldConfig();
+                        return;
+                      }
+                      if (testResult.error &&
+                          upload &&
+                          DataSync.isRemoteNewerError(
+                            testResult.errorMessage,
+                          )) {
+                        final decision = await _confirmOverwriteNewerRemote(
+                          context,
+                          testResult.errorMessage!,
+                        );
+                        if (!mounted) {
+                          restoreOldConfig();
+                          return;
+                        }
+                        if (decision == 'download') {
+                          testResult = await sync.downloadData();
+                        } else if (decision == 'upload') {
+                          testResult = await sync.uploadData(
+                            force: true,
+                            allowOverwriteNewer: true,
+                          );
+                        } else {
+                          restoreOldConfig();
+                          setState(() {
+                            isTesting = false;
+                          });
+                          return;
+                        }
+                      }
+                      if (!mounted) {
+                        if (testResult.error) {
+                          restoreOldConfig();
+                        }
+                        return;
+                      }
                       if (testResult.error) {
                         setState(() {
                           isTesting = false;
                         });
-                        appdata.settings['webdav'] = oldConfig;
-                        appdata.settings['disableSyncFields'] = oldDisableSync;
-                        appdata.implicitData['webdavAutoSync'] = oldAutoSync;
-                        appdata.writeImplicitData();
-                        appdata.saveData(false);
+                        restoreOldConfig();
                         context.showMessage(message: testResult.errorMessage!);
                         context.showMessage(message: "Saved Failed".tl);
                       } else {

@@ -6,8 +6,11 @@ import 'package:venera/components/background_tasks.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
 import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/translations.dart';
 import '../foundation/global_state.dart';
@@ -235,6 +238,11 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
     });
   }
 
+  void _onComicSourcesChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -243,6 +251,13 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
       sortComics();
       updatedComics = allComics.where((c) => c.hasNewUpdate).toList();
     }
+    ComicSourceManager().addListener(_onComicSourcesChanged);
+  }
+
+  @override
+  void dispose() {
+    ComicSourceManager().removeListener(_onComicSourcesChanged);
+    super.dispose();
   }
 
   @override
@@ -450,14 +465,17 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
                         title: "Mark all as read".tl,
                         content: "Do you want to mark all as read?".tl,
                         onConfirm: () {
-                          for (var comic in updatedComics) {
-                            LocalFavoritesManager().markAsRead(
-                              comic.id,
-                              comic.type,
-                            );
-                          }
-                          updateFollowUpdatesUI();
-                          appdata.saveData();
+                          unawaited(
+                            DataSync.runBatched(() {
+                              for (var comic in updatedComics) {
+                                LocalFavoritesManager().markAsRead(
+                                  comic.id,
+                                  comic.type,
+                                );
+                              }
+                              updateFollowUpdatesUI();
+                            }),
+                          );
                         },
                       );
                     },
@@ -514,7 +532,6 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
                   // Acknowledge the current update only. Keep the favorite,
                   // chapter baseline and tracking configuration intact.
                   LocalFavoritesManager().markAsRead(item.id, item.type);
-                  appdata.saveData();
                 },
                 child: child,
               );
@@ -703,7 +720,8 @@ abstract class FollowUpdatesService {
   static BackgroundTask selectFolder(String folder) {
     _folderSelection?.requestCancel();
     final generation = ++_selectionGeneration;
-    final previousFolder = appdata.settings['followUpdatesFolder'];
+    final previousFolder = FavoriteSettings.followFolder;
+    final previousDisabled = FavoriteSettings.followDisabled;
     var committed = false;
     Future<void>? rollback;
     _cancelChecking?.call();
@@ -717,8 +735,9 @@ abstract class FollowUpdatesService {
         // newly selected folder committed. saveData serializes these writes.
         if (committed &&
             generation == _selectionGeneration &&
-            appdata.settings['followUpdatesFolder'] == folder) {
-          appdata.settings['followUpdatesFolder'] = previousFolder;
+            FavoriteSettings.followFolder == folder) {
+          FavoriteSettings.setFollowFolder(previousFolder);
+          FavoriteSettings.setFollowDisabled(previousDisabled);
           rollback = appdata.saveData();
           updateFollowUpdatesUI();
         }
@@ -729,7 +748,8 @@ abstract class FollowUpdatesService {
           return;
         }
         committed = true;
-        appdata.settings['followUpdatesFolder'] = folder;
+        FavoriteSettings.setFollowFolder(folder);
+        FavoriteSettings.setFollowDisabled(false);
         try {
           await appdata.saveData();
         } finally {
@@ -746,13 +766,14 @@ abstract class FollowUpdatesService {
     _folderSelection?.requestCancel();
     _selectionGeneration++;
     _cancelChecking?.call();
-    final folder = appdata.settings['followUpdatesFolder'];
+    final folder = FavoriteSettings.followFolder;
     if (folder != null) {
       BackgroundTasks.instance
           .latest('follow-updates:$folder')
           ?.requestCancel();
     }
-    appdata.settings['followUpdatesFolder'] = null;
+    FavoriteSettings.setFollowFolder(null);
+    FavoriteSettings.setFollowDisabled(true);
     unawaited(appdata.saveData());
     updateFollowUpdatesUI();
   }
@@ -822,7 +843,7 @@ abstract class FollowUpdatesService {
     return !now.isBefore(scheduled);
   }
 
-  static void _check() async {
+  static Future<void> _check() async {
     if (_isChecking) {
       return;
     }
@@ -837,12 +858,35 @@ abstract class FollowUpdatesService {
 
     _isChecking = true;
 
-    while (DataSync().isDownloading) {
-      await Future.delayed(const Duration(milliseconds: 100));
-    }
-
     int updated = 0;
     try {
+      while (DataSync().isDownloading) {
+        if (isCanceled) {
+          return;
+        }
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+
+      if (!ComicSourceManager().isReady) {
+        try {
+          await ensureComicSourcesInitialized();
+        } catch (error, stack) {
+          Log.error('Check Updates', error, stack);
+          return;
+        }
+        if (isCanceled) {
+          return;
+        }
+        if (!ComicSourceManager().isReady ||
+            ComicSourceManager().hasInitializationError) {
+          Log.warning(
+            'Check Updates',
+            'Skipping follow update check: comic sources not ready',
+          );
+          return;
+        }
+      }
+
       await for (var progress in updateFolder(
         folder,
         false,
@@ -862,6 +906,9 @@ abstract class FollowUpdatesService {
       }
     }
   }
+
+  @visibleForTesting
+  static Future<void> runCheckForTesting() => _check();
 
   /// Initialize the checker.
   static void initChecker() {

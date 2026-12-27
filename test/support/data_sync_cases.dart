@@ -28,8 +28,13 @@ void registerDataSyncTransportTests({bool device = false}) {
     (tester) async {
       await ensureTestTranslations();
       final previousLanguage = appdata.settings['language'];
+      final previousCooldown = DataSync.automaticUploadCooldown;
       appdata.settings['language'] = 'en-US';
-      addTearDown(() => appdata.settings['language'] = previousLanguage);
+      DataSync.automaticUploadCooldown = Duration.zero;
+      addTearDown(() {
+        appdata.settings['language'] = previousLanguage;
+        DataSync.automaticUploadCooldown = previousCooldown;
+      });
       final root = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('prime-webdav-'),
       ))!;
@@ -409,7 +414,18 @@ void registerDataSyncTransportTests({bool device = false}) {
           appdata.settings['dataVersion'] = 3687;
           appdata.searchHistory = ['device-b'];
           appdata.implicitData.remove('webdavLastBackup');
-          expect((await sync.uploadData(force: true)).success, isTrue);
+          final blocked = await sync.uploadData(force: true);
+          expect(blocked.error, isTrue);
+          expect(DataSync.isRemoteNewerError(blocked.errorMessage), isTrue);
+          expect(appdata.settings['dataVersion'], 3687);
+          expect(sync.lastError, isNull);
+          expect(
+            (await sync.uploadData(
+              force: true,
+              allowOverwriteNewer: true,
+            )).success,
+            isTrue,
+          );
           expect(appdata.settings['dataVersion'], 3689);
           final deviceBBytes = List<int>.from(remote.values.single);
 

@@ -3,6 +3,8 @@ part of 'comic_page.dart';
 abstract mixin class _ComicPageActions {
   void update();
 
+  void refreshLocalFavoriteState();
+
   ComicDetails get comic;
 
   ComicSource get comicSource => ComicSource.find(comic.sourceKey)!;
@@ -48,8 +50,43 @@ abstract mixin class _ComicPageActions {
     );
   }
 
-  void openFavPanel() {
-    showSideBar(
+  FavoriteUpdateMetadata _buildUpdateMetadata() {
+    final latest = resolveLatestChapter(comic);
+    return FavoriteUpdateMetadata(
+      updateTime: comic.findUpdateTime(),
+      chapterIds: comic.chapters?.ids.toList(),
+      latestChapterName: latest.title,
+    );
+  }
+
+  void onTapFavoriteButton() {
+    switch (FavoriteSettings.buttonAction) {
+      case FavoriteButtonAction.direct:
+        directFavorite();
+      case FavoriteButtonAction.openPanelWithDefault:
+        openFavPanel(autoSelectDefault: true);
+      case FavoriteButtonAction.openPanel:
+        openFavPanel(autoSelectDefault: false);
+    }
+  }
+
+  Future<void> openFavPanel({bool autoSelectDefault = false}) async {
+    final metadata = _buildUpdateMetadata();
+    if (autoSelectDefault &&
+        !LocalFavoritesManager().isExist(comic.id, comic.comicType)) {
+      await DataSync.runBatched(() {
+        final manager = LocalFavoritesManager();
+        final defaultFolder = manager.getOrCreateDefaultFavoriteFolder();
+        manager.addComicWithMetadata(
+          defaultFolder,
+          _toFavoriteItem(),
+          metadata: metadata,
+        );
+        refreshLocalFavoriteState();
+        update();
+      });
+    }
+    await showSideBar(
       App.rootContext,
       _FavoritePanel(
         cid: comic.id,
@@ -62,28 +99,37 @@ abstract mixin class _ComicPageActions {
           if (local != null) {
             isAddToLocalFav = local;
           }
+          refreshLocalFavoriteState();
           update();
         },
         favoriteItem: _toFavoriteItem(),
-        updateTime: comic.findUpdateTime(),
+        updateMetadata: metadata,
       ),
     );
   }
 
-  void quickFavorite() {
-    var folder = appdata.settings['quickFavorite'];
-    if (folder is! String) {
+  void directFavorite() {
+    final folder = LocalFavoritesManager().getOrCreateDefaultFavoriteFolder();
+    final manager = LocalFavoritesManager();
+    if (manager.comicExists(folder, comic.id, comic.comicType)) {
+      manager.deleteComicWithId(folder, comic.id, comic.comicType);
+      refreshLocalFavoriteState();
+      update();
+      App.rootContext.showMessage(
+        message: "Removed from @folder".tlParams({'folder': folder}),
+      );
       return;
     }
-    LocalFavoritesManager().addComic(
+    manager.addComicWithMetadata(
       folder,
       _toFavoriteItem(),
-      null,
-      comic.findUpdateTime(),
+      metadata: _buildUpdateMetadata(),
     );
-    isAddToLocalFav = true;
+    refreshLocalFavoriteState();
     update();
-    App.rootContext.showMessage(message: "Added".tl);
+    App.rootContext.showMessage(
+      message: "Added to @folder".tlParams({'folder': folder}),
+    );
   }
 
   void share() {
@@ -132,7 +178,94 @@ abstract mixin class _ComicPageActions {
   void onReadEnd();
 
   void download() async {
-    if (LocalManager().isDownloading(comic.id, comic.comicType)) {
+    final existingTask = LocalManager().findDownloadingTask(
+      comic.id,
+      comic.comicType,
+    );
+    if (existingTask != null) {
+      if (comic.chapters != null &&
+          existingTask is ImagesDownloadTask &&
+          existingTask.chapters != null &&
+          !existingTask.isCommitting) {
+        final visible = ChapterVisibility.flat(
+          comic.chapters!,
+          hideDuplicates: appdata.settings['hideDuplicateChapters'] == true,
+        );
+        final downloaded = <int>[];
+        final queued = <int>[];
+        final localComic = LocalManager().find(comic.id, comic.comicType);
+        final existingChapters = <String>{
+          ...existingTask.chapters!,
+          ...existingTask.plannedChapterIds,
+        };
+        for (var idx = 0; idx < visible.length; idx++) {
+          final chapterId = comic.chapters!.ids.elementAt(visible[idx]);
+          if (localComic != null &&
+              localComic.downloadedChapters.contains(chapterId)) {
+            downloaded.add(idx);
+          } else if (existingChapters.contains(chapterId)) {
+            queued.add(idx);
+          }
+        }
+        List<int>? selected;
+        await showSideBar(
+          App.rootContext,
+          SelectDownloadChapter(
+            visible.map((i) => comic.chapters!.titles.elementAt(i)).toList(),
+            (v) => selected = v.map((i) => visible[i]).toList(),
+            downloaded,
+            queuedEps: queued,
+            isAppend: true,
+          ),
+        );
+        if (selected == null || selected!.isEmpty) return;
+        final selectedIds = selected!
+            .map((i) => comic.chapters!.ids.elementAt(i))
+            .toList();
+        if (LocalManager().downloadingTasks.contains(existingTask) &&
+            !existingTask.isCommitting) {
+          final added = existingTask.appendChapters(
+            selectedIds,
+            comicDetails: comic,
+          );
+          if (added > 0) {
+            LocalManager().scheduleDownloads();
+            App.rootContext.showMessage(
+              message: "Appended @a chapters".tlParams({'a': added}),
+            );
+          } else {
+            App.rootContext.showMessage(message: "No new chapters selected".tl);
+          }
+          update();
+          return;
+        }
+        // The original task finished while the selection sheet was open; start
+        // a fresh download task for the remaining selected chapters.
+        final latestLocal = LocalManager().find(comic.id, comic.comicType);
+        final remainingIds = selectedIds
+            .where(
+              (id) =>
+                  latestLocal == null ||
+                  !latestLocal.downloadedChapters.contains(id),
+            )
+            .toList();
+        if (remainingIds.isEmpty) {
+          App.rootContext.showMessage(message: "No new chapters selected".tl);
+          return;
+        }
+        var task = ImagesDownloadTask(
+          source: comicSource,
+          comicId: comic.id,
+          comic: comic,
+          chapters: remainingIds,
+        );
+        LocalManager().addTask(task);
+        App.rootContext.showMessage(
+          message: "Appended @a chapters".tlParams({'a': remainingIds.length}),
+        );
+        update();
+        return;
+      }
       App.rootContext.showMessage(message: "The comic is downloading".tl);
       return;
     }
@@ -312,6 +445,11 @@ abstract mixin class _ComicPageActions {
   void showMoreActions() {
     var context = App.rootContext;
     showMenuX(context, Offset(context.width - 16, context.padding.top), [
+      MenuEntry(
+        icon: Icons.bookmarks_outlined,
+        text: 'Select Favorite Folders'.tl,
+        onClick: () => openFavPanel(autoSelectDefault: false),
+      ),
       MenuEntry(
         icon: ReadLaterManager().contains(comic.id, comic.comicType)
             ? Icons.bookmark_remove_outlined

@@ -51,7 +51,7 @@ class _AboutSettingsState extends State<AboutSettings> {
                 task?.status == BackgroundTaskStatus.completed &&
                 task?.onOpenResult != null;
             return ListTile(
-              title: Text("Check for updates".tl),
+              title: HighlightedText(text: "Check for updates".tl),
               subtitle: hasUpdate
                   ? Text('New version available'.tl)
                   : const TaskStatusText(taskKey: 'app-update-check'),
@@ -75,28 +75,28 @@ class _AboutSettingsState extends State<AboutSettings> {
           settingKey: "checkUpdateOnStart",
         ).toSliver(),
         ListTile(
-          title: Text('Project notice'.tl),
+          title: HighlightedText(text: 'Project notice'.tl),
           leading: const Icon(Icons.info_outline),
           onTap: () => showProjectNotice(context),
         ).toSliver(),
         ListTile(
-          title: const Text("GitHub"),
+          title: const HighlightedText(text: "GitHub"),
           trailing: const Icon(Icons.open_in_new),
           onTap: () {
             launchUrlString("https://github.com/venera-app/venera-prime");
           },
         ).toSliver(),
         ListTile(
-          title: Text("Venera Prime Telegram group".tl),
+          title: HighlightedText(text: "Venera Prime Telegram group".tl),
           trailing: const Icon(Icons.open_in_new),
           onTap: () {
             launchUrlString(primeTelegramUrl);
           },
         ).toSliver(),
         ListTile(
-          title: Text('Upstream project Telegram group'.tl),
-          subtitle: Text(
-            'Upstream community, not this fork’s support group'.tl,
+          title: HighlightedText(text: 'Upstream project Telegram group'.tl),
+          subtitle: HighlightedText(
+            text: 'Upstream community, not this fork’s support group'.tl,
           ),
           trailing: const Icon(Icons.open_in_new),
           onTap: () => launchUrlString(upstreamTelegramUrl),
@@ -106,16 +106,34 @@ class _AboutSettingsState extends State<AboutSettings> {
   }
 }
 
+Never _throwGithubApi403() {
+  throw StateError(
+    'GitHub API rate limit or permission error (403). Please try again later.'
+        .tl,
+  );
+}
+
 Future<LatestRelease?> checkUpdate() async {
   const url =
       "https://api.github.com/repos/venera-app/venera-prime/releases/latest";
-  final res = await AppDio().get<Map<String, dynamic>>(
-    url,
-    options: Options(
-      headers: {"Accept": "application/vnd.github+json", "cache-time": "no"},
-      responseType: ResponseType.json,
-    ),
-  );
+  final Response<Map<String, dynamic>> res;
+  try {
+    res = await AppDio().get<Map<String, dynamic>>(
+      url,
+      options: Options(
+        headers: {"Accept": "application/vnd.github+json", "cache-time": "no"},
+        responseType: ResponseType.json,
+      ),
+    );
+  } on DioException catch (e) {
+    if (e.response?.statusCode == 403) {
+      _throwGithubApi403();
+    }
+    rethrow;
+  }
+  if (res.statusCode == 403) {
+    _throwGithubApi403();
+  }
   if (res.statusCode != 200 || res.data == null) {
     throw StateError('Release request failed: ${res.statusCode}');
   }

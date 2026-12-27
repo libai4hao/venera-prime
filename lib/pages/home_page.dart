@@ -110,39 +110,46 @@ class _RandomComicAction extends StatelessWidget {
 
   Future<void> _pick(BuildContext context) async {
     final folders = LocalFavoritesManager().folderNames;
+    final initial = RandomComicFilter.load(folders);
     var submitted = false;
     final result = await showDialog<Comic?>(
       context: context,
       builder: (context) {
-        var collection = 'favorites';
-        var folder = '';
-        var status = RandomComicStatus.any;
+        var collection = initial.collection;
+        var folder = initial.folder;
+        var status = initial.status;
         return StatefulBuilder(
           builder: (context, setState) => AlertDialog(
             title: Text('Random comic'.tl),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButtonFormField<String>(
+                DropdownButtonFormField<RandomComicCollection>(
                   key: ValueKey('random-collection-$collection'),
                   initialValue: collection,
                   decoration: InputDecoration(labelText: 'From'.tl),
                   items: [
                     DropdownMenuItem(
-                      value: 'favorites',
+                      value: RandomComicCollection.favorites,
                       child: Text('Favorites'.tl),
                     ),
                     DropdownMenuItem(
-                      value: 'history',
+                      value: RandomComicCollection.history,
                       child: Text('History'.tl),
                     ),
-                    DropdownMenuItem(value: 'local', child: Text('Local'.tl)),
+                    DropdownMenuItem(
+                      value: RandomComicCollection.local,
+                      child: Text('Local'.tl),
+                    ),
                   ],
                   onChanged: (value) => setState(() {
-                    collection = value ?? 'favorites';
+                    collection = value ?? RandomComicCollection.favorites;
+                    if (collection != RandomComicCollection.favorites) {
+                      folder = '';
+                    }
                   }),
                 ),
-                if (collection == 'favorites')
+                if (collection == RandomComicCollection.favorites)
                   DropdownButtonFormField<String>(
                     key: ValueKey('random-folder-$folder'),
                     initialValue: folder,
@@ -188,17 +195,34 @@ class _RandomComicAction extends StatelessWidget {
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text('Cancel'.tl),
               ),
+              TextButton(
+                onPressed: () {
+                  RandomComicFilter(
+                    collection: collection,
+                    folder: folder,
+                    status: status,
+                  ).save();
+                  Navigator.of(context).pop();
+                },
+                child: Text('Save preferences'.tl),
+              ),
               FilledButton.icon(
                 icon: const Icon(Icons.shuffle),
                 label: Text('Pick'.tl),
                 onPressed: () {
                   submitted = true;
+                  RandomComicFilter(
+                    collection: collection,
+                    folder: folder,
+                    status: status,
+                  ).save();
                   final candidates = switch (collection) {
-                    'history' => RandomComicPicker.history(),
-                    'local' => RandomComicPicker.local(),
-                    _ => RandomComicPicker.favorites(
-                      folder.isEmpty ? null : folder,
-                    ),
+                    RandomComicCollection.history => RandomComicPicker.history(),
+                    RandomComicCollection.local => RandomComicPicker.local(),
+                    RandomComicCollection.favorites =>
+                      RandomComicPicker.favorites(
+                        folder.isEmpty ? null : folder,
+                      ),
                   };
                   Navigator.of(
                     context,
@@ -592,10 +616,14 @@ class _SyncDataWidgetState extends State<_SyncDataWidget>
                   InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: () {
+                      final message = DataSync()
+                          .lastError!
+                          .replaceFirst(DataSync.remoteNewerPrefix, '')
+                          .trim();
                       showDialogMessage(
                         App.rootContext,
                         "Error".tl,
-                        DataSync().lastError!,
+                        message,
                       );
                     },
                     child: Container(
@@ -624,7 +652,50 @@ class _SyncDataWidgetState extends State<_SyncDataWidget>
                   tooltip: 'Upload'.tl,
                   icon: const Icon(Icons.cloud_upload_outlined),
                   onPressed: () async {
-                    DataSync().uploadData(force: true);
+                    final res = await DataSync().uploadData(force: true);
+                    if (!context.mounted) return;
+                    if (res.error &&
+                        DataSync.isRemoteNewerError(res.errorMessage)) {
+                      final decision = await showDialog<String>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text('Remote backup is newer'.tl),
+                          content: Text(
+                            'A newer backup already exists on WebDAV (@detail).\n\nUploading now will advance the version and may prune today\'s previous backup. Download first to stay safe, or confirm overwrite.'
+                                .tlParams({
+                                  'detail': res.errorMessage!
+                                      .replaceFirst(
+                                        DataSync.remoteNewerPrefix,
+                                        '',
+                                      )
+                                      .trim(),
+                                }),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: Text('Cancel'.tl),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, 'upload'),
+                              child: Text('Upload anyway'.tl),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, 'download'),
+                              child: Text('Download'.tl),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (decision == 'download') {
+                        await DataSync().downloadData();
+                      } else if (decision == 'upload') {
+                        await DataSync().uploadData(
+                          force: true,
+                          allowOverwriteNewer: true,
+                        );
+                      }
+                    }
                   },
                 ),
                 IconButton(
@@ -877,7 +948,9 @@ class _LocalState extends State<_Local> {
                     Button.outlined(
                       child: Row(
                         children: [
-                          if (LocalManager().downloadingTasks.first.isPaused)
+                          if (!LocalManager().downloadingTasks.any(
+                            (task) => task.isRunning,
+                          ))
                             const Icon(Icons.pause_circle_outline, size: 18)
                           else
                             const _AnimatedDownloadingIcon(),
@@ -1099,9 +1172,14 @@ class _ComicSourceWidget extends StatefulWidget {
 }
 
 class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
+  // Single chip row (24px) + bottom padding (16px); exact wrap height depends
+  // on loaded source names and viewport width.
+  static const _kPlaceholderChipRowHeight = 40.0;
+
   late List<String> comicSources;
 
   void onComicSourceChange() {
+    if (!mounted) return;
     setState(() {
       comicSources = ComicSource.all().map((e) => e.name).toList();
     });
@@ -1135,6 +1213,14 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final manager = ComicSourceManager();
+    final hideCount =
+        comicSources.isEmpty &&
+        (manager.isInitializing || manager.hasInitializationError);
+    final reserveChipRow =
+        comicSources.isEmpty &&
+        manager.isInitializing &&
+        manager.hasConfiguredSources;
     return SliverToBoxAdapter(
       child: Container(
         margin: EdgeInsets.symmetric(
@@ -1161,21 +1247,24 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
                 child: Row(
                   children: [
                     Center(child: Text('Comic Source'.tl, style: ts.s18)),
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
+                    if (!hideCount)
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          comicSources.length.toString(),
+                          style: ts.s12,
+                        ),
                       ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.secondaryContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        comicSources.length.toString(),
-                        style: ts.s12,
-                      ),
-                    ),
                     const Spacer(),
                     const Icon(Icons.arrow_right),
                   ],
@@ -1203,6 +1292,11 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
                       );
                     }).toList(),
                   ).paddingHorizontal(16).paddingBottom(16),
+                )
+              else if (reserveChipRow)
+                const SizedBox(
+                  width: double.infinity,
+                  height: _kPlaceholderChipRowHeight,
                 ),
               if (_availableUpdates > 0)
                 Container(

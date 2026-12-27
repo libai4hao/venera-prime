@@ -1,7 +1,31 @@
 part of 'components.dart';
 
+ComicType comicTypeForComic(Comic comic) {
+  if (comic is FavoriteItem) {
+    return comic.type;
+  }
+  if (comic is ReadLaterComic) {
+    return comic.type;
+  }
+  if (comic is History) {
+    return comic.type;
+  }
+  if (comic is LocalComic) {
+    // Network downloads are stored as LocalComic but keep their download
+    // source type. Only local-library entries have ComicType.local.
+    return comic.comicType;
+  }
+  return comicTypeFromSourceKey(comic.sourceKey);
+}
+
+String _resolvedSourceKeyForComic(Comic comic) => resolveSourceKeyForComicType(
+  comicTypeForComic(comic),
+  fallbackSourceKey: comic.sourceKey,
+);
+
 ImageProvider? _findImageProvider(Comic comic) {
   ImageProvider image;
+  final resolvedSourceKey = _resolvedSourceKeyForComic(comic);
   if (comic is LocalComic) {
     image = LocalComicImageProvider(comic);
   } else if (comic is History) {
@@ -10,7 +34,7 @@ ImageProvider? _findImageProvider(Comic comic) {
     final local = LocalManager().find(comic.id, ComicType.local);
     if (local == null) return null;
     image = FileImage(local.coverFile);
-  } else if (comic.sourceKey == 'local') {
+  } else if (resolvedSourceKey == 'local') {
     var localComic = LocalManager().find(comic.id, ComicType.local);
     if (localComic == null) {
       return null;
@@ -19,7 +43,7 @@ ImageProvider? _findImageProvider(Comic comic) {
   } else {
     image = CachedImageProvider(
       comic.cover,
-      sourceKey: comic.sourceKey,
+      sourceKey: resolvedSourceKey,
       cid: comic.id,
       fallbackToLocalCover: comic is FavoriteItem,
     );
@@ -149,7 +173,7 @@ class ComicTile extends StatelessWidget {
     App.mainNavigatorKey?.currentContext?.to(
       () => ComicPage(
         id: comic.id,
-        sourceKey: comic.sourceKey,
+        sourceKey: _resolvedSourceKeyForComic(comic),
         cover: comic.cover,
         title: comic.title,
         heroID: heroID,
@@ -187,7 +211,7 @@ class ComicTile extends StatelessWidget {
           App.mainNavigatorKey?.currentContext?.to(
             () => ComicPage(
               id: comic.id,
-              sourceKey: comic.sourceKey,
+              sourceKey: _resolvedSourceKeyForComic(comic),
               cover: comic.cover,
               title: comic.title,
             ),
@@ -238,20 +262,29 @@ class ComicTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sourceManager = ComicSourceManager();
+    if (!sourceManager.isReady) {
+      return ListenableBuilder(
+        listenable: sourceManager,
+        builder: (context, _) => _buildTile(context),
+      );
+    }
+    return _buildTile(context);
+  }
+
+  Widget _buildTile(BuildContext context) {
     var type = appdata.settings['comicDisplayMode'];
 
     Widget child = type == 'detailed'
         ? _buildDetailedMode(context)
         : _buildBriefMode(context);
 
+    final comicType = comicTypeForComic(comic);
     var isFavorite = appdata.settings['showFavoriteStatusOnTile']
-        ? LocalFavoritesManager().isExist(
-            comic.id,
-            ComicType(comic.sourceKey.hashCode),
-          )
+        ? LocalFavoritesManager().isExist(comic.id, comicType)
         : false;
     var history = appdata.settings['showHistoryStatusOnTile']
-        ? HistoryManager().find(comic.id, ComicType(comic.sourceKey.hashCode))
+        ? HistoryManager().find(comic.id, comicType)
         : null;
     if (history?.page == 0) {
       history!.page = 1;
@@ -369,7 +402,10 @@ class ComicTile extends StatelessWidget {
                     maxLines: 2,
                     enableTranslate:
                         ComicSource.find(
-                          comic.sourceKey,
+                          _resolvedSourceKeyForComic(comic),
+                        )?.enableTagsTranslate ??
+                        ComicSource.fromIntKey(
+                          comicTypeForComic(comic).value,
                         )?.enableTagsTranslate ??
                         false,
                     rating: comic.stars,
@@ -437,8 +473,11 @@ class ComicTile extends StatelessWidget {
                         }
 
                         var children = <Widget>[];
-                        var lines = text.split('\n');
-                        lines.removeWhere((e) => e.trim().isEmpty);
+                        var lines = text
+                            .split('\n')
+                            .map((e) => e.trim())
+                            .where((e) => e.isNotEmpty)
+                            .toList();
                         if (lines.length > 3) {
                           lines = lines.sublist(0, 3);
                         }
@@ -1170,6 +1209,7 @@ class ComicListState extends State<ComicList> {
   }
 
   void storeState() {
+    if (!mounted) return;
     if (enablePageStorage) {
       PageStorage.of(context).writeState(context, state);
     }
@@ -1304,7 +1344,9 @@ class ComicListState extends State<ComicList> {
     if (widget.loadPage == null && widget.loadNext == null) {
       _error = "loadPage and loadNext can't be null at the same time";
       Future.microtask(() {
-        setState(() {});
+        if (mounted) {
+          setState(() {});
+        }
       });
     }
     if (_data[page] != null || _loading[page] == true) {
@@ -1828,7 +1870,7 @@ class SimpleComicTile extends StatelessWidget {
             context.to(
               () => ComicPage(
                 id: comic.id,
-                sourceKey: comic.sourceKey,
+                sourceKey: _resolvedSourceKeyForComic(comic),
                 cover: comic.cover,
                 title: comic.title,
                 heroID: heroID,

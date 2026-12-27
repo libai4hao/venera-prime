@@ -14,6 +14,8 @@ class _FavoritesOverview extends StatefulWidget {
 }
 
 class _FavoritesOverviewState extends State<_FavoritesOverview> {
+  static const _kGridMainAxisSpacing = 4.0;
+
   late int _columns;
 
   @override
@@ -25,6 +27,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
         .clamp(1, 4);
     appdata.settings.addListener(_update);
     LocalFavoritesManager().addListener(_update);
+    ComicSourceManager().addListener(_update);
     super.initState();
   }
 
@@ -32,6 +35,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
   void dispose() {
     appdata.settings.removeListener(_update);
     LocalFavoritesManager().removeListener(_update);
+    ComicSourceManager().removeListener(_update);
     super.dispose();
   }
 
@@ -75,6 +79,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
     final favoritesPage = context
         .findAncestorStateOfType<_FavoritesPageState>()!;
     final networkFavorites = _networkFavorites;
+    final configuredNetworkCount = (appdata.settings['favorites'] as List).length;
     final localFolders = LocalFavoritesManager().folderNames;
     final columns = _columns;
     final compact = columns >= 3;
@@ -82,6 +87,15 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
       context,
     ).scale(compact ? 12 : 14);
     final tileHeight = (compact ? 28 : 8) + 3 * textHeight;
+    final reservedNetworkRows = configuredNetworkCount == 0
+        ? 0
+        : (configuredNetworkCount / columns).ceil();
+    // Upper-bound estimate from configured keys; unavailable sources cannot be
+    // identified until ComicSourceManager finishes initializing.
+    final reservedNetworkHeight = reservedNetworkRows == 0
+        ? 0.0
+        : reservedNetworkRows * tileHeight +
+              (reservedNetworkRows - 1) * _kGridMainAxisSpacing;
 
     return SmoothCustomScrollView(
       slivers: [
@@ -201,7 +215,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
               crossAxisCount: columns,
               mainAxisExtent: tileHeight,
               crossAxisSpacing: 6,
-              mainAxisSpacing: 4,
+              mainAxisSpacing: _kGridMainAxisSpacing,
             ),
             itemCount: localFolders.length + 1,
             itemBuilder: (context, index) {
@@ -240,12 +254,42 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
         ),
         if (networkFavorites.isEmpty)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                "No folders available".tl,
-                style: TextStyle(color: context.colorScheme.outline),
-              ),
+              child: ComicSourceManager().isInitializing &&
+                      configuredNetworkCount > 0
+                  ? SizedBox(
+                      height: reservedNetworkHeight,
+                      child: const DelayedProgressIndicator(),
+                    )
+                  : ComicSourceManager().hasInitializationError
+                  ? Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+                            style: TextStyle(color: context.colorScheme.error),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            unawaited(
+                              ensureComicSourcesInitialized().catchError((
+                                Object error,
+                                StackTrace stack,
+                              ) {
+                                Log.error('Favorites', error, stack);
+                              }),
+                            );
+                          },
+                          child: Text("Retry".tl),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      "No folders available".tl,
+                      style: TextStyle(color: context.colorScheme.outline),
+                    ),
             ),
           )
         else
@@ -256,7 +300,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
                 crossAxisCount: columns,
                 mainAxisExtent: tileHeight,
                 crossAxisSpacing: 6,
-                mainAxisSpacing: 4,
+                mainAxisSpacing: _kGridMainAxisSpacing,
               ),
               itemCount: networkFavorites.length,
               itemBuilder: (context, index) {

@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:display_mode/display_mode.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/cache_manager.dart';
 import 'package:venera/foundation/cache_maintenance_service.dart';
 import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/app_update_service.dart';
 import 'package:venera/foundation/update_schedule.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
@@ -51,7 +52,7 @@ class InitializationFailure {
   });
 }
 
-Future<InitializationFailure?> init() async {
+Future<InitializationFailure?> init({bool waitForFirstFrame = true}) async {
   try {
     await App.init();
   } catch (e, s) {
@@ -91,6 +92,7 @@ Future<InitializationFailure?> init() async {
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }
+  LocalFavoritesManager().ensureDefaultFolders();
   final taskHistory = appdata.implicitData['backgroundTaskHistory'];
   BackgroundTasks.instance.configure(
     history: taskHistory is Map ? Map<String, dynamic>.from(taskHistory) : {},
@@ -102,8 +104,11 @@ Future<InitializationFailure?> init() async {
   );
   CacheManager().setLimitSize(appdata.settings['cacheSize']);
   CacheMaintenanceService.instance.start();
+  final sourcesReady = _scheduleStartupComicSourcesInitialization(
+    waitForFirstFrame: waitForFirstFrame,
+  );
   unawaited(
-    _ensureComicSourcesInitialized().catchError((
+    sourcesReady.catchError((
       Object error,
       StackTrace stack,
     ) {
@@ -112,7 +117,7 @@ Future<InitializationFailure?> init() async {
   );
   if (App.isAndroid) {
     unawaited(AppUpdateService.instance.restore());
-    handleLinks(_ensureComicSourcesInitialized());
+    handleLinks(sourcesReady);
     handleTextShare();
     try {
       await FlutterDisplayMode.setHighRefreshRate();
@@ -134,20 +139,117 @@ Future<InitializationFailure?> init() async {
   return null;
 }
 
-final _comicSourcesInitialization = RetryableInitialization();
+var _comicSourcesInitialization = RetryableInitialization();
 final _safInitialization = RetryableInitialization();
 Future<void>? _sourceUpdateCheck;
 bool _sourceManagerAttempted = false;
 bool _followUpdatesRequested = false;
+Completer<void>? _startupSourceInitGate;
+Future<void> Function()? _comicSourceInitializerOverride;
 
-Future<void> _ensureComicSourcesInitialized() =>
-    _comicSourcesInitialization.run(_initComicSources);
+void _releaseStartupSourceInitGate() {
+  final gate = _startupSourceInitGate;
+  if (gate != null && !gate.isCompleted) {
+    gate.complete();
+  }
+}
+
+Future<void> _scheduleStartupComicSourcesInitialization({
+  bool waitForFirstFrame = true,
+}) {
+  ComicSourceManager().markInitializing();
+  _releaseStartupSourceInitGate();
+  final gate = Completer<void>();
+  _startupSourceInitGate = gate;
+  if (waitForFirstFrame) {
+    try {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _releaseStartupSourceInitGate();
+      });
+    } catch (_) {
+      _releaseStartupSourceInitGate();
+    }
+  } else {
+    // Headless runs have no frame loop, so they start source initialization
+    // immediately instead of waiting forever for a post-frame callback.
+    _releaseStartupSourceInitGate();
+  }
+  return _runComicSourcesInitialization(startupGate: gate);
+}
+
+/// Ensures comic sources have finished initializing.
+///
+/// During startup this waits for the first-frame gate, so source parsing cannot
+/// start while the first frame is still being built. Concurrent callers share
+/// the same in-flight attempt; if a previous attempt failed, calling this
+/// retries it. In standalone unit tests where [init] was never called and
+/// [ComicSourceManager.isReady] is already true, this returns immediately.
+Future<void> ensureComicSourcesInitialized() {
+  final manager = ComicSourceManager();
+  if (manager.isReady &&
+      !manager.isInitializing &&
+      !_comicSourcesInitialization.isRunning) {
+    return Future<void>.value();
+  }
+  return _runComicSourcesInitialization();
+}
+
+Future<void> _runComicSourcesInitialization({Completer<void>? startupGate}) {
+  final manager = ComicSourceManager();
+  if (!_comicSourcesInitialization.isInitialized &&
+      !_comicSourcesInitialization.isRunning) {
+    manager.markInitializing();
+  }
+  return _comicSourcesInitialization.run(() async {
+    if (startupGate != null && !startupGate.isCompleted) {
+      await startupGate.future;
+    }
+    try {
+      final override = _comicSourceInitializerOverride;
+      if (override != null) {
+        await override();
+      } else {
+        await _initComicSources();
+      }
+      manager.markInitialized();
+    } catch (_) {
+      manager.markInitializationFailed();
+      rethrow;
+    }
+  });
+}
+
+@visibleForTesting
+Future<void> scheduleStartupComicSourcesInitializationForTesting() {
+  return _scheduleStartupComicSourcesInitialization();
+}
+
+@visibleForTesting
+void resetComicSourcesInitializationForTesting({
+  Future<void> Function()? initializer,
+  bool startPending = false,
+  bool startWithError = false,
+}) {
+  assert(!(startPending && startWithError));
+  _releaseStartupSourceInitGate();
+  _startupSourceInitGate = null;
+  _comicSourcesInitialization = RetryableInitialization();
+  _comicSourceInitializerOverride = initializer;
+  _sourceManagerAttempted = false;
+  final manager = ComicSourceManager();
+  if (startPending) {
+    manager.markInitializing();
+  } else if (startWithError) {
+    manager.markInitializationFailed();
+  } else {
+    manager.markInitialized();
+  }
+}
 
 Future<void> _initComicSources() => BackgroundTasks.instance.run<void>(
   'source-initialization',
   "Initialize comic sources".tl,
   (task) async {
-    await Future<void>.delayed(const Duration(milliseconds: 500));
     task.update(total: 3, message: "Preparing source runtime".tl);
     await Future.wait([
       ensureRHttpInitialized(),
@@ -181,7 +283,6 @@ Future<void> _initComicSources() => BackgroundTasks.instance.run<void>(
     task.update(completed: 2);
     _checkOldConfigs();
     App.local.restoreDownloadingTasks();
-    manager.notifyStateChange();
     task.update(completed: 3);
   },
 );
@@ -267,7 +368,7 @@ void checkSourceUpdates({bool automatic = false}) {
                 )) {
               return;
             }
-            await _ensureComicSourcesInitialized();
+            await ensureComicSourcesInitialized();
             if (_followUpdatesRequested) FollowUpdatesService.initChecker();
             if (automatic &&
                 appdata.settings['autoUpdateComicSources'] != true) {
