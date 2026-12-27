@@ -172,6 +172,7 @@ class _AppSettingsState extends State<AppSettings> {
             ),
           );
           if (adopt != true) return;
+          if (!context.mounted) return;
           await _adoptSelectedStoragePath(context, targetPath);
           return;
         }
@@ -217,6 +218,7 @@ class _AppSettingsState extends State<AppSettings> {
           ),
         );
         if (action == null) return;
+        if (!context.mounted) return;
         if (action == 'adopt') {
           final existingPath = inspection.existingLibraryPath!;
           if (_isSafStorageTarget(existingPath)) {
@@ -257,6 +259,7 @@ class _AppSettingsState extends State<AppSettings> {
         } else {
           // A folder that already holds downloads is adopted in place without
           // copying or deleting files; duplicate copies are listed afterwards.
+          if (!context.mounted) return;
           await _adoptSelectedStoragePath(context, result);
           return;
         }
@@ -334,8 +337,10 @@ class _AppSettingsState extends State<AppSettings> {
     }
 
     var cancelled = false;
+    final rootContext = App.rootNavigatorKey.currentContext;
+    if (rootContext == null || !rootContext.mounted) return;
     var loadingDialog = showLoadingDialog(
-      App.rootContext,
+      rootContext,
       allowBackground: true,
       withProgress: true,
       taskKey: 'storage-migration',
@@ -445,6 +450,7 @@ class _AppSettingsState extends State<AppSettings> {
               return;
             }
             if (result == null) return;
+            if (!context.mounted) return;
             await _applyStoragePath(context, result);
           },
         ).toSliver(),
@@ -700,26 +706,29 @@ class _AppSettingsState extends State<AppSettings> {
                   }),
                 );
               }
-              await showDialog<void>(
-                context: App.rootContext,
-                builder: (context) => AlertDialog(
-                  title: Text(
-                    (importResult.skippedSources.isNotEmpty ||
-                                (report?.discardedFields.isNotEmpty ?? false)
-                            ? 'Import completed with warnings'
-                            : 'Import completed')
-                        .tl,
-                  ),
-                  scrollable: true,
-                  content: SelectableText(lines.join('\n\n')),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text('Close'.tl),
+              final rootContext = App.rootNavigatorKey.currentContext;
+              if (rootContext != null && rootContext.mounted) {
+                await showDialog<void>(
+                  context: rootContext,
+                  builder: (context) => AlertDialog(
+                    title: Text(
+                      (importResult.skippedSources.isNotEmpty ||
+                                  (report?.discardedFields.isNotEmpty ?? false)
+                              ? 'Import completed with warnings'
+                              : 'Import completed')
+                          .tl,
                     ),
-                  ],
-                ),
-              );
+                    scrollable: true,
+                    content: SelectableText(lines.join('\n\n')),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: Text('Close'.tl),
+                      ),
+                    ],
+                  ),
+                );
+              }
             }
           },
           actionTitle: 'Import'.tl,
@@ -784,6 +793,7 @@ class _AppSettingsState extends State<AppSettings> {
                 final bool canAuthenticate =
                     canAuthenticateWithBiometrics ||
                     await auth.isDeviceSupported();
+                if (!context.mounted) return;
                 if (!canAuthenticate) {
                   context.showMessage(message: "Biometrics not supported".tl);
                   setState(() {
@@ -1704,7 +1714,7 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                       var testResult = upload
                           ? await sync.uploadData(force: true)
                           : await sync.downloadData();
-                      if (!mounted) {
+                      if (!context.mounted) {
                         restoreOldConfig();
                         return;
                       }
@@ -1717,7 +1727,7 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                           context,
                           testResult.errorMessage!,
                         );
-                        if (!mounted) {
+                        if (!context.mounted) {
                           restoreOldConfig();
                           return;
                         }
@@ -1736,7 +1746,7 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                           return;
                         }
                       }
-                      if (!mounted) {
+                      if (!context.mounted) {
                         if (testResult.error) {
                           restoreOldConfig();
                         }

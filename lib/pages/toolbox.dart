@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/pages/webview.dart';
@@ -127,7 +128,7 @@ Future<void> _openToolWebsite(String url) async {
   }
 
   if (!await DesktopWebview.isAvailable()) {
-    App.rootContext.showMessage(message: 'Webview is not available'.tl);
+    showRootMessage(message: 'Webview is not available'.tl);
     return;
   }
   final webview = DesktopWebview(

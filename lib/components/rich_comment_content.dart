@@ -104,7 +104,10 @@ class _Tag {
   static void handleLink(String link) async {
     if (link.isURL) {
       if (await handleAppLink(Uri.parse(link))) {
-        Navigator.of(App.rootContext).maybePop();
+        final rootContext = App.rootNavigatorKey.currentContext;
+        if (rootContext != null && rootContext.mounted) {
+          Navigator.of(rootContext).maybePop();
+        }
       } else {
         launchUrlString(link);
       }

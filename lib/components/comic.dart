@@ -223,7 +223,7 @@ class ComicTile extends StatelessWidget {
         text: 'Copy Title'.tl,
         onClick: () {
           Clipboard.setData(ClipboardData(text: comic.title));
-          App.rootContext.showMessage(message: 'Title copied'.tl);
+          showRootMessage(message: 'Title copied'.tl);
         },
       ),
       MenuEntry(
@@ -245,7 +245,7 @@ class ComicTile extends StatelessWidget {
         onClick: () {
           final added = !ReadLaterManager().containsComic(comic);
           ReadLaterManager().toggle(comic);
-          App.rootContext.showMessage(
+          showRootMessage(
             message:
                 (added ? 'Added to read later' : 'Removed from read later').tl,
           );

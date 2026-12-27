@@ -60,7 +60,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
 
   void copyTitle() {
     Clipboard.setData(ClipboardData(text: widget.imageFavoritesComic.title));
-    App.rootContext.showMessage(message: 'Copy the title successfully'.tl);
+    showRootMessage(message: 'Copy the title successfully'.tl);
   }
 
   void onLongPress() {

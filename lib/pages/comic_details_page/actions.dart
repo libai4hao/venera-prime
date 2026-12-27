@@ -21,7 +21,7 @@ abstract mixin class _ComicPageActions {
     update();
     var res = await comicSource.likeOrUnlikeComic!(comic.id, isLiked);
     if (res.error) {
-      App.rootContext.showMessage(message: res.errorMessage!);
+      showRootMessage(message: res.errorMessage!);
     } else {
       isLiked = !isLiked;
     }
@@ -86,8 +86,10 @@ abstract mixin class _ComicPageActions {
         update();
       });
     }
+    final rootContext = App.rootNavigatorKey.currentContext;
+    if (rootContext == null || !rootContext.mounted) return;
     await showSideBar(
-      App.rootContext,
+      rootContext,
       _FavoritePanel(
         cid: comic.id,
         type: comic.comicType,
@@ -115,7 +117,7 @@ abstract mixin class _ComicPageActions {
       manager.deleteComicWithId(folder, comic.id, comic.comicType);
       refreshLocalFavoriteState();
       update();
-      App.rootContext.showMessage(
+      showRootMessage(
         message: "Removed from @folder".tlParams({'folder': folder}),
       );
       return;
@@ -127,7 +129,7 @@ abstract mixin class _ComicPageActions {
     );
     refreshLocalFavoriteState();
     update();
-    App.rootContext.showMessage(
+    showRootMessage(
       message: "Added to @folder".tlParams({'folder': folder}),
     );
   }
@@ -230,11 +232,11 @@ abstract mixin class _ComicPageActions {
           );
           if (added > 0) {
             LocalManager().scheduleDownloads();
-            App.rootContext.showMessage(
+            showRootMessage(
               message: "Appended @a chapters".tlParams({'a': added}),
             );
           } else {
-            App.rootContext.showMessage(message: "No new chapters selected".tl);
+            showRootMessage(message: "No new chapters selected".tl);
           }
           update();
           return;
@@ -250,7 +252,7 @@ abstract mixin class _ComicPageActions {
             )
             .toList();
         if (remainingIds.isEmpty) {
-          App.rootContext.showMessage(message: "No new chapters selected".tl);
+          showRootMessage(message: "No new chapters selected".tl);
           return;
         }
         var task = ImagesDownloadTask(
@@ -260,18 +262,18 @@ abstract mixin class _ComicPageActions {
           chapters: remainingIds,
         );
         LocalManager().addTask(task);
-        App.rootContext.showMessage(
+        showRootMessage(
           message: "Appended @a chapters".tlParams({'a': remainingIds.length}),
         );
         update();
         return;
       }
-      App.rootContext.showMessage(message: "The comic is downloading".tl);
+      showRootMessage(message: "The comic is downloading".tl);
       return;
     }
     if (comic.chapters == null &&
         LocalManager().isDownloaded(comic.id, comic.comicType, 0)) {
-      App.rootContext.showMessage(message: "The comic is downloaded".tl);
+      showRootMessage(message: "The comic is downloaded".tl);
       return;
     }
 
@@ -316,7 +318,7 @@ abstract mixin class _ComicPageActions {
                                   if (value.success) {
                                     archives = value.data;
                                   } else {
-                                    App.rootContext.showMessage(
+                                    showRootMessage(
                                       message: value.errorMessage!,
                                     );
                                   }
@@ -356,7 +358,7 @@ abstract mixin class _ComicPageActions {
                       var res = await comicSource.archiveDownloader!
                           .getDownloadUrl(comic.id, archives![selected].id);
                       if (res.error) {
-                        App.rootContext.showMessage(message: res.errorMessage!);
+                        showRootMessage(message: res.errorMessage!);
                         setState(() {
                           isGettingLink = false;
                         });
@@ -365,7 +367,7 @@ abstract mixin class _ComicPageActions {
                           LocalManager().addTask(
                             ArchiveDownloadTask(res.data, comic),
                           );
-                          App.rootContext.showMessage(
+                          showRootMessage(
                             message: "Download started".tl,
                           );
                         }
@@ -410,8 +412,10 @@ abstract mixin class _ComicPageActions {
           }
         }
       }
+      final rootContext = App.rootNavigatorKey.currentContext;
+      if (rootContext == null || !rootContext.mounted) return;
       await showSideBar(
-        App.rootContext,
+        rootContext,
         SelectDownloadChapter(
           visible.map((i) => comic.chapters!.titles.elementAt(i)).toList(),
           (v) => selected = v.map((i) => visible[i]).toList(),
@@ -430,7 +434,7 @@ abstract mixin class _ComicPageActions {
         ),
       );
     }
-    App.rootContext.showMessage(message: "Download started".tl);
+    showRootMessage(message: "Download started".tl);
     update();
   }
 
@@ -564,12 +568,14 @@ abstract mixin class _ComicPageActions {
                           comicSource.starRatingFunc!(comic.id, rating.round())
                               .then((value) {
                                 if (value.success) {
-                                  App.rootContext.showMessage(
+                                  showRootMessage(
                                     message: "Success".tl,
                                   );
-                                  Navigator.of(dialogContext).pop();
+                                  if (dialogContext.mounted) {
+                                    Navigator.of(dialogContext).pop();
+                                  }
                                 } else {
-                                  App.rootContext.showMessage(
+                                  showRootMessage(
                                     message: value.errorMessage!,
                                   );
                                   setState(() {

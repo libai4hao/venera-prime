@@ -1,5 +1,16 @@
 part of "components.dart";
 
+void showRootMessage({required String message, double bottomPadding = 0}) {
+  final rootContext = App.rootNavigatorKey.currentContext;
+  if (rootContext != null && rootContext.mounted) {
+    showToast(
+      message: message,
+      context: rootContext,
+      bottomPadding: bottomPadding,
+    );
+  }
+}
+
 void showToast({
   required String message,
   required BuildContext context,
@@ -490,7 +501,7 @@ Future<void> showInputDialog({
                     result = futureOr;
                   }
                   if (result == null) {
-                    context.pop();
+                    if (context.mounted) context.pop();
                   } else {
                     setState(() => error = result.toString());
                   }

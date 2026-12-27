@@ -110,10 +110,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         final acknowledged = await ProjectNoticeReceipt.isAcknowledged();
         if (!mounted || !_authenticated) return;
         if (!acknowledged) {
-          await showProjectNotice(
-            App.rootContext,
-            acknowledgementRequired: true,
-          );
+          final rootContext = App.rootNavigatorKey.currentContext;
+          if (rootContext != null && rootContext.mounted) {
+            await showProjectNotice(
+              rootContext,
+              acknowledgementRequired: true,
+            );
+          }
         }
         if (!mounted || !_authenticated) return;
         _startupCompleted = true;

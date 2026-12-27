@@ -739,7 +739,7 @@ class DebugPageState extends State<DebugPage> {
                     OutlinedButton(
                       onPressed: () async {
                         await Log.flush();
-                        if (!mounted) return;
+                        if (!context.mounted) return;
                         setState(() {});
                         context.showMessage(message: "Logs flushed".tl);
                       },

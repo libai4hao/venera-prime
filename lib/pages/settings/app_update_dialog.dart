@@ -63,7 +63,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
           'Update is downloading in background. View progress in Background tasks.'
               .tl,
       };
-      App.rootContext.showMessage(message: message);
+      showRootMessage(message: message);
     } catch (error, stack) {
       Log.error('App update', error, stack);
       if (mounted) setState(() => _error = '${'Update failed'.tl}\n$error');

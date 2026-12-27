@@ -64,7 +64,7 @@ class ImportComic {
 
   Future<bool> _exclusive(Future<bool> Function() action) async {
     if (_importing) {
-      App.rootContext.showMessage(
+      showRootMessage(
         message: 'A comic import is already running'.tl,
       );
       return false;
@@ -133,7 +133,7 @@ class ImportComic {
       if (!await legacyDirectory.exists()) {
         final message = 'Local path not found'.tl;
         controller?.fail(message);
-        if (showUi) App.rootContext.showMessage(message: message);
+        if (showUi) showRootMessage(message: message);
         return Res.error(message);
       }
 
@@ -207,7 +207,7 @@ class ImportComic {
       if (!adoption.success) {
         final message = adoption.errorMessage ?? 'Failed to change local path'.tl;
         controller?.fail(message);
-        if (showUi) App.rootContext.showMessage(message: message);
+        if (showUi) showRootMessage(message: message);
         return Res.error(message);
       }
       for (final conflict in adoption.data.conflicts) {
@@ -242,7 +242,7 @@ class ImportComic {
               'b': skipped,
             });
       controller?.setMessage(message);
-      if (showUi) App.rootContext.showMessage(message: message);
+      if (showUi) showRootMessage(message: message);
       return Res(
         LocalDownloadsRestore(
           imported: imported,
@@ -255,7 +255,7 @@ class ImportComic {
     } catch (e, s) {
       controller?.fail(e);
       Log.error('Import Comic', e.toString(), s);
-      if (showUi) App.rootContext.showMessage(message: e.toString());
+      if (showUi) showRootMessage(message: e.toString());
       return Res.error(e.toString());
     } finally {
       controller?.close();
@@ -265,8 +265,10 @@ class ImportComic {
   Future<bool> _cbz() async {
     final file = await selectFile(ext: ['cbz', 'zip', '7z', 'cb7']);
     if (file == null) return false;
+    final rootContext = App.rootNavigatorKey.currentContext;
+    if (rootContext == null || !rootContext.mounted) return false;
     final controller = showLoadingDialog(
-      App.rootContext,
+      rootContext,
       allowCancel: false,
       allowBackground: true,
       message: 'Importing'.tl,
@@ -283,7 +285,7 @@ class ImportComic {
     } catch (error, stack) {
       controller.fail(error);
       Log.error('Import Comic', error, stack);
-      App.rootContext.showMessage(message: error.toString());
+      showRootMessage(message: error.toString());
       return false;
     } finally {
       controller.close();
@@ -294,8 +296,10 @@ class ImportComic {
     final picker = DirectoryPicker();
     final dir = await picker.pickDirectory(directAccess: true);
     if (dir == null) return false;
+    final rootContext = App.rootNavigatorKey.currentContext;
+    if (rootContext == null || !rootContext.mounted) return false;
     final controller = showLoadingDialog(
-      App.rootContext,
+      rootContext,
       allowCancel: false,
       allowBackground: true,
       message: 'Importing'.tl,
@@ -320,7 +324,7 @@ class ImportComic {
       }
       if (comics.isEmpty) {
         controller.addError('No valid comics found'.tl);
-        App.rootContext.showMessage(message: 'No valid comics found'.tl);
+        showRootMessage(message: 'No valid comics found'.tl);
       }
       return await registerComics(
         {selectedFolder: comics},
@@ -346,8 +350,10 @@ class ImportComic {
     }
 
     bool cancelled = false;
+    final rootContext = App.rootNavigatorKey.currentContext;
+    if (rootContext == null || !rootContext.mounted) return false;
     var controller = showLoadingDialog(
-      App.rootContext,
+      rootContext,
       allowBackground: true,
       message: 'Importing'.tl,
       onCancel: () {
@@ -456,7 +462,7 @@ class ImportComic {
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      showRootMessage(message: e.toString());
       return false;
     } finally {
       openedDatabase?.dispose();
@@ -480,8 +486,10 @@ class ImportComic {
       return false;
     }
     Map<String?, List<LocalComic>> imported = {selectedFolder: []};
+    final rootContext = App.rootNavigatorKey.currentContext;
+    if (rootContext == null || !rootContext.mounted) return false;
     final controller = showLoadingDialog(
-      App.rootContext,
+      rootContext,
       allowCancel: false,
       allowBackground: true,
       message: 'Importing'.tl,
@@ -493,7 +501,7 @@ class ImportComic {
           imported[selectedFolder]!.add(result);
         } else {
           controller.fail('Invalid Comic'.tl);
-          App.rootContext.showMessage(message: "Invalid Comic".tl);
+          showRootMessage(message: "Invalid Comic".tl);
           return false;
         }
       } else {
@@ -509,7 +517,7 @@ class ImportComic {
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      showRootMessage(message: e.toString());
       return false;
     }
     return registerComics(imported, copyToLocal, controller: controller);
@@ -529,7 +537,7 @@ class ImportComic {
     );
     try {
       if (!await localDir.exists()) {
-        App.rootContext.showMessage(message: "Local path not found".tl);
+        showRootMessage(message: "Local path not found".tl);
         controller.fail('Local path not found'.tl);
         return false;
       }
@@ -550,12 +558,12 @@ class ImportComic {
         }
       }
       if (!cancelled && imported[null]!.isEmpty) {
-        App.rootContext.showMessage(message: "No valid comics found".tl);
+        showRootMessage(message: "No valid comics found".tl);
       }
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      showRootMessage(message: e.toString());
       return false;
     }
     if (cancelled) {
@@ -781,7 +789,7 @@ class ImportComic {
         }
       } catch (e, s) {
         controller?.addError(e);
-        App.rootContext.showMessage(message: "Failed to copy comics".tl);
+        showRootMessage(message: "Failed to copy comics".tl);
         Log.error("Import Comic", e.toString(), s);
         return result;
       }
@@ -863,11 +871,11 @@ class ImportComic {
       }
       final message = "Imported @a comics".tlParams({'a': importedCount});
       controller?.setMessage(message);
-      if (showUi) App.rootContext.showMessage(message: message);
+      if (showUi) showRootMessage(message: message);
     } catch (e, s) {
       controller?.fail(e);
       if (showUi) {
-        App.rootContext.showMessage(message: "Failed to register comics".tl);
+        showRootMessage(message: "Failed to register comics".tl);
       }
       Log.error("Import Comic", e.toString(), s);
       return false;

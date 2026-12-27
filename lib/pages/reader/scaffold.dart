@@ -364,6 +364,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       int maxPage = context.reader.chapterPages.original.length;
       int? page = await selectImage();
       if (page == null) return;
+      if (!mounted) return;
       page += 1 + context.reader.chapterPages.offset;
       String sourceKey = context.reader.type.sourceKey;
       String imageKey = context.reader.chapterPages.original[page - 1];
@@ -478,7 +479,9 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       update();
     } catch (e, stackTrace) {
       Log.error("Image Favorite", e, stackTrace);
-      showToast(message: e.toString(), context: context, seconds: 1);
+      if (mounted) {
+        showToast(message: e.toString(), context: context, seconds: 1);
+      }
     }
   }
 
@@ -917,6 +920,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     if (result == null) {
       return;
     }
+    if (!mounted) return;
     var (imageIndex, data) = result;
     var fileType = detectFileType(data);
     // Save file name: ComicName_EP{chapter}_P{page}.{ext} to avoid conflict.
@@ -931,6 +935,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     if (result == null) {
       return;
     }
+    if (!mounted) return;
     var (imageIndex, data) = result;
     var fileType = detectFileType(data);
     var filename =
@@ -1160,6 +1165,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     if (i == null) {
       return null;
     }
+    if (!mounted) return null;
     var imageKey = context.reader.images![i];
     Uint8List data;
     if (imageKey.startsWith("file://")) {

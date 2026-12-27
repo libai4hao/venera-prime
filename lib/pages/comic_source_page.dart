@@ -683,8 +683,10 @@ class _BodyState extends State<_Body> {
     if (App.isDesktop) {
       try {
         await Process.run("code", [source.filePath], runInShell: true);
+        final rootContext = App.rootNavigatorKey.currentContext;
+        if (rootContext == null || !rootContext.mounted) return;
         await showDialog(
-          context: App.rootContext,
+          context: rootContext,
           builder: (context) => AlertDialog(
             title: const Text("Reload Configs"),
             actions: [
@@ -707,6 +709,7 @@ class _BodyState extends State<_Body> {
         //
       }
     }
+    if (!mounted) return;
     context.to(
       () => _EditFilePage(source.filePath, () async {
         await ComicSourceManager().reload(sync: true);
@@ -828,7 +831,7 @@ class _BodyState extends State<_Body> {
       var content = utf8.decode(bytes);
       await addSource(content, fileName);
     } catch (e, s) {
-      App.rootContext.showMessage(message: e.toString());
+      showRootMessage(message: e.toString());
       Log.error("Add comic source", "$e\n$s");
     }
   }
@@ -867,7 +870,7 @@ class _BodyState extends State<_Body> {
     } catch (e, s) {
       if (cancel) return;
       controller.fail(e);
-      App.rootContext.showMessage(message: e.toString());
+      showRootMessage(message: e.toString());
       Log.error("Add comic source", "$e\n$s");
     } finally {
       controller.close();
@@ -932,7 +935,7 @@ Future<void> _installSourceFromLibrary(String url, String libraryId) async {
   } catch (e, s) {
     controller.fail(e);
     Log.error("Install comic source", "$e\n$s");
-    App.rootContext.showMessage(message: e.toString());
+    showRootMessage(message: e.toString());
   } finally {
     controller.close();
   }
@@ -983,7 +986,7 @@ Future<void> _switchSourceLibrary({
   provenance.updateLibraryId = library.id;
   provenance.sourceFileName = Uri.parse(url).pathSegments.last;
   manager.updateProvenance(source.key, provenance);
-  App.rootContext.showMessage(message: "Source library switched".tl);
+  showRootMessage(message: "Source library switched".tl);
 }
 
 class SourceLibrariesPage extends StatefulWidget {
@@ -1932,6 +1935,7 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
             });
             final List account = source.data["account"];
             var res = await source.account!.login!(account[0], account[1]);
+            if (!mounted) return;
             if (res.error) {
               context.showMessage(message: res.errorMessage!);
             } else {
@@ -2098,6 +2102,7 @@ class _LoginPageState extends State<_LoginPage> {
         loading = true;
       });
       widget.config.login!(username, password).then((value) {
+        if (!mounted) return;
         if (value.error) {
           context.showMessage(message: value.errorMessage!);
           setState(() {
@@ -2117,6 +2122,7 @@ class _LoginPageState extends State<_LoginPage> {
           .map((e) => _cookies[e] ?? '')
           .toList();
       widget.config.validateCookies!(cookies).then((value) {
+        if (!mounted) return;
         if (value) {
           widget.source.data['account'] = 'ok';
           widget.source.saveData();
@@ -2173,6 +2179,7 @@ class _LoginPageState extends State<_LoginPage> {
         },
       ),
     );
+    if (!mounted) return;
     if (success) {
       widget.source.data['account'] = 'ok';
       widget.source.saveData();
@@ -2183,6 +2190,7 @@ class _LoginPageState extends State<_LoginPage> {
   // for linux
   void loginWithWebview2() async {
     if (!await DesktopWebview.isAvailable()) {
+      if (!mounted) return;
       context.showMessage(message: "Webview is not available".tl);
     }
 

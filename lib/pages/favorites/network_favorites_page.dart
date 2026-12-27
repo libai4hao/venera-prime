@@ -35,6 +35,7 @@ Future<bool> _deleteComic(
                   false,
                   favId,
                 );
+                if (!context.mounted) return;
                 if (res.success) {
                   // Invalidate network cache so next loads fetch fresh data
                   NetworkCacheManager().clear();
@@ -421,6 +422,7 @@ class _FolderTile extends StatelessWidget {
                     loading = true;
                   });
                   var res = await deleteFolder!();
+                  if (!context.mounted) return;
                   if (res.success) {
                     context.showMessage(message: "Deleted".tl);
                     context.pop();
@@ -486,6 +488,7 @@ class _CreateFolderDialogState extends State<_CreateFolderDialog> {
               loading = true;
             });
             widget.data.addFolder!(controller.text).then((b) {
+              if (!context.mounted) return;
               if (b.error) {
                 context.showMessage(message: b.errorMessage!);
                 setState(() {

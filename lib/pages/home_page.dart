@@ -235,6 +235,7 @@ class _RandomComicAction extends StatelessWidget {
       },
     );
     if (!submitted) return;
+    if (!context.mounted) return;
     final comic = result;
     if (comic == null) {
       context.showMessage(message: 'No random comic candidate'.tl);
@@ -1523,6 +1524,7 @@ class _ImageFavoritesState extends State<ImageFavorites> {
           displayType = type;
         });
         await Future.delayed(const Duration(milliseconds: 20));
+        if (!mounted) return;
         var scrollController = ScrollState.of(context).controller;
         scrollController.animateTo(
           scrollController.position.maxScrollExtent,

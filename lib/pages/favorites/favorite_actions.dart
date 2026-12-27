@@ -8,7 +8,7 @@ Future<bool> importFavoriteFolder() async {
     return true;
   } catch (error, stack) {
     Log.error('Import favorites', error, stack);
-    App.rootContext.showMessage(message: 'Failed to import'.tl);
+    showRootMessage(message: 'Failed to import'.tl);
     return false;
   }
 }
@@ -36,7 +36,7 @@ Future<void> exportFavoriteFolder([String? folder]) async {
     );
   } catch (error, stack) {
     Log.error('Export favorites', error, stack);
-    App.rootContext.showMessage(message: 'Failed to export'.tl);
+    showRootMessage(message: 'Failed to export'.tl);
   }
 }
 
@@ -351,7 +351,7 @@ Future<void> importNetworkFolder(
   final manager = LocalFavoritesManager();
   if (manager.existsFolder(resultName) &&
       !manager.isLinkedToNetworkFolder(resultName, source, folderID ?? '')) {
-    App.rootContext.showMessage(message: "Folder already exists".tl);
+    showRootMessage(message: "Folder already exists".tl);
     return;
   }
   final key = 'network-favorites-import:${jsonEncode([source, folderID, resultName])}';

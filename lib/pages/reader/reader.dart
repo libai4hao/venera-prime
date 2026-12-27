@@ -1240,7 +1240,10 @@ mixin class _ReaderWindow {
     await windowManager.setFullScreen(!isFullscreen);
     await windowManager.show();
     isFullscreen = !isFullscreen;
-    WindowFrame.of(App.rootContext).setWindowFrame(!isFullscreen);
+    final rootContext = App.rootNavigatorKey.currentContext;
+    if (rootContext != null && rootContext.mounted) {
+      WindowFrame.of(rootContext).setWindowFrame(!isFullscreen);
+    }
   }
 
   bool onWindowClose() {

@@ -16,7 +16,7 @@ mixin class JsUiApi {
       case 'showMessage':
         var m = message['message'];
         if (m.toString().isNotEmpty) {
-          App.rootContext.showMessage(message: m.toString());
+          showRootMessage(message: m.toString());
         }
       case 'showDialog':
         return _showDialog(message);
