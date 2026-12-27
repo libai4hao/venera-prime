@@ -153,8 +153,8 @@ void main() {
         ),
       );
 
-      final result = await manager.changeStoragePath(target.path);
-      expect(result.success, isTrue, reason: result.errorMessage);
+      final result = await manager.migrateStoragePath(target.path);
+      expect(result.switched, isTrue, reason: result.error);
       expect(manager.path, target.path);
       expect(File('${target.path}/comic/1.jpg').readAsStringSync(), 'old');
       // The old copy is cleaned up once the new path is committed.
@@ -197,7 +197,7 @@ void main() {
         ),
       );
 
-      final result = await manager.changeStoragePath(target.path);
+      final result = await manager.adoptExistingPath(target.path);
       expect(result.success, isTrue, reason: result.errorMessage);
       expect(manager.path, target.path);
       expect(File('${root.path}/local_path').readAsStringSync(), target.path);
@@ -372,4 +372,33 @@ void main() {
     );
     expect(cancelCalled, isTrue);
   });
+
+  test(
+    'migration rejects a target that contains the current library',
+    () async {
+      final root = await Directory.systemTemp.createTemp('storage-contain-');
+      final old = await Directory(
+        '${root.path}/old/nested',
+      ).create(recursive: true);
+      File('${old.path}/page.jpg').writeAsStringSync('old');
+      final parent = Directory('${root.path}/old');
+      App.dataPath = root.path;
+      File('${root.path}/local_path').writeAsStringSync(old.path);
+      final manager = LocalManager()..close();
+      try {
+        await manager.init();
+        final result = await manager.migrateStoragePath(parent.path);
+        expect(result.switched, isFalse);
+        expect(
+          result.error,
+          'New storage path cannot contain the current storage path',
+        );
+        expect(manager.path, old.path);
+        expect(File('${old.path}/page.jpg').readAsStringSync(), 'old');
+      } finally {
+        manager.close();
+        await root.delete(recursive: true);
+      }
+    },
+  );
 }

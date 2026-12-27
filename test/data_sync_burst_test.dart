@@ -173,23 +173,32 @@ void main() {
         expect(sync.uploadQueued, isFalse);
 
         // 3. Manual upload (force: true) wakes and bypasses cooldown immediately.
+        // Use a cooldown well above any loopback/HTTP failure latency so this
+        // assertion cannot pass just because the cooldown happened to expire.
+        DataSync.automaticUploadCooldown = const Duration(seconds: 5);
         final pendingAuto = sync.uploadData();
         expect(sync.uploadQueued, isTrue);
         expect(startedUploads.length, 2);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(
+          startedUploads.length,
+          2,
+          reason: 'Automatic upload must keep waiting for the cooldown',
+        );
 
         final watch = Stopwatch()..start();
         final forced = sync.uploadData(force: true);
         // The forced upload must start promptly; do not include the time of
         // the failing loopback HTTP request in the cooldown measurement.
         while (startedUploads.length < 3 &&
-            watch.elapsed < const Duration(seconds: 2)) {
+            watch.elapsed < const Duration(seconds: 5)) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
         watch.stop();
         expect(startedUploads.length, 3);
         expect(
           watch.elapsedMilliseconds,
-          lessThan(250),
+          lessThan(1000),
           reason: 'Manual upload must not wait for automatic upload cooldown',
         );
         await Future.wait([

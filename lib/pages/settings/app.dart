@@ -83,6 +83,22 @@ class _AppSettingsState extends State<AppSettings> {
     }
   }
 
+  bool _isSafStorageTarget(String target) =>
+      target.startsWith('android://') ||
+      LocalManager().path.startsWith('android://');
+
+  Future<void> _switchToExistingLibrary(
+    BuildContext context,
+    String path,
+  ) async {
+    final err = await ImportComic.withLibraryLock(
+      () => LocalManager().switchToExistingLibrary(path),
+    );
+    if (!context.mounted) return;
+    context.showMessage(message: err ?? 'Path set successfully'.tl);
+    if (err == null) setState(() {});
+  }
+
   Future<void> _applyStoragePath(
     BuildContext context,
     String result, {
@@ -156,12 +172,7 @@ class _AppSettingsState extends State<AppSettings> {
             ),
           );
           if (adopt != true) return;
-          final err = await ImportComic.withLibraryLock(
-            () => LocalManager().switchToExistingLibrary(targetPath),
-          );
-          if (!context.mounted) return;
-          context.showMessage(message: err ?? 'Path set successfully'.tl);
-          if (err == null) setState(() {});
+          await _adoptSelectedStoragePath(context, targetPath);
           return;
         }
       }
@@ -207,18 +218,48 @@ class _AppSettingsState extends State<AppSettings> {
         );
         if (action == null) return;
         if (action == 'adopt') {
-          await _adoptSelectedStoragePath(
-            context,
-            inspection.existingLibraryPath!,
-          );
+          final existingPath = inspection.existingLibraryPath!;
+          if (_isSafStorageTarget(existingPath)) {
+            await _switchToExistingLibrary(context, existingPath);
+          } else {
+            await _adoptSelectedStoragePath(context, existingPath);
+          }
           return;
         }
         targetPath = inspection.suggestedNewPath;
       } else if (inspection.hasUserContents) {
-        // A folder that already holds downloads is adopted in place without
-        // copying or deleting files; duplicate copies are listed afterwards.
-        await _adoptSelectedStoragePath(context, result);
-        return;
+        if (_isSafStorageTarget(result)) {
+          // SAF cannot adopt an existing folder in place; offer the same
+          // isolated-folder copy flow used by upstream instead of failing.
+          if (!context.mounted) return;
+          final create = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text('Selected folder already contains files'.tl),
+              content: Text(
+                'The selected folder already contains files:\n@path\n\nSAF storage cannot adopt existing files in place. Create a separate folder and copy the current library into it?'
+                    .tlParams({'path': result}),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text('Cancel'.tl),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text('Create separate folder'.tl),
+                ),
+              ],
+            ),
+          );
+          if (create != true) return;
+          targetPath = inspection.suggestedNewPath;
+        } else {
+          // A folder that already holds downloads is adopted in place without
+          // copying or deleting files; duplicate copies are listed afterwards.
+          await _adoptSelectedStoragePath(context, result);
+          return;
+        }
       } else {
         // An empty folder is used directly as the new local library root.
         targetPath = result;

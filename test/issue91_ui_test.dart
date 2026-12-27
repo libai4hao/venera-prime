@@ -101,13 +101,12 @@ const _kPng1x1 = <int>[
 ];
 
 Future<void> _drainAppdataSaves(WidgetTester tester) async {
-  for (var i = 0; i < 40; i++) {
+  for (var i = 0; i < 12; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
     await tester.pump(const Duration(milliseconds: 25));
   }
-  await tester.pump(const Duration(milliseconds: 60));
   await tester.pump(const Duration(seconds: 2));
 }
 

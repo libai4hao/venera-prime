@@ -696,6 +696,11 @@ class LocalManager with ChangeNotifier {
         error: "New storage path cannot be inside the current storage path",
       );
     }
+    if (path_utils.isWithin(destinationPath, sourcePath)) {
+      return const StorageMigrationResult(
+        error: "New storage path cannot contain the current storage path",
+      );
+    }
     var ownsTargetDir = createdTargetDirectory;
     if (!await newDir.exists()) {
       if (!createTargetIfMissing) {
@@ -837,39 +842,6 @@ class LocalManager with ChangeNotifier {
       onWarning?.call(result.cleanupWarning!);
     }
     return result.error;
-  }
-
-  /// Changes the local library root.
-  ///
-  /// An empty target keeps the transactional copy of [setNewPath]; a target
-  /// that already holds downloads is adopted in place by [adoptExistingPath].
-  Future<Res<LocalPathAdoption>> changeStoragePath(
-    String newPath, {
-    String? confirmedUnavailablePath,
-    CopyProgressCallback? onProgress,
-    bool Function()? isCancelled,
-  }) async {
-    final previousPath = path;
-    final target = Directory(newPath);
-    if (!await target.exists()) {
-      return const Res.error('Directory does not exist');
-    }
-    final entries = await target.list().toList();
-    if (entries.isEmpty) {
-      final error = await setNewPath(
-        newPath,
-        confirmedUnavailablePath: confirmedUnavailablePath,
-        onProgress: onProgress,
-        isCancelled: isCancelled,
-      );
-      if (error != null) {
-        return Res.error(error);
-      }
-      return Res(
-        LocalPathAdoption(previousPath: previousPath, adoptedPath: path),
-      );
-    }
-    return adoptExistingPath(newPath);
   }
 
   Future<String?> _checkWritableDirectory(Directory directory) async {

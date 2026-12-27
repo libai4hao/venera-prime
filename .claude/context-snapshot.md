@@ -47,7 +47,7 @@
 | `lib/network/app_dio.dart` | `AppDio`（Dio + rhttp 适配）、连接/发送/接收空闲超时、敏感信息脱敏日志、HTTP 错误文案 |
 | `lib/foundation/history.dart` | 历史 SQLite（`history.db`）建表、迁移、查询与写入 |
 | `lib/foundation/favorites.dart` | 本地收藏 SQLite（`local_favorite.db`，按文件夹动态建表） |
-| `lib/foundation/local.dart` | 本地漫画与下载管理（本地库 SQLite）、存储路径迁移/原地接管（`changeStoragePath` / `adoptExistingPath`）、重复副本模型、metadata 回填 |
+| `lib/foundation/local.dart` | 本地漫画与下载管理（本地库 SQLite）、存储路径迁移/原地接管（`migrateStoragePath` / `adoptExistingPath`）、重复副本模型、metadata 回填 |
 | `lib/foundation/local_library.dart` | 本地库虚拟分类（`local_folders` / `local_placement` 表）：分类不移动实际文件 |
 | `lib/foundation/chapter_trim.dart` | 按漫画（source + comic key）记录首尾跳过页数，`apply()` 计算可见页与偏移，供阅读器使用 |
 | `lib/foundation/read_later.dart` / `reading_statistics.dart` | 稍后再读 / 阅读统计 SQLite |
