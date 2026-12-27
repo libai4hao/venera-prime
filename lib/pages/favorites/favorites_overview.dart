@@ -9,7 +9,8 @@ import 'package:venera/foundation/consts.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/init.dart';
-import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/pages/favorites/favorite_actions.dart';
+import 'package:venera/pages/favorites/favorites_shared.dart';
 import 'package:venera/utils/translations.dart';
 
 class FavoritesOverview extends StatefulWidget {
@@ -89,8 +90,7 @@ class _FavoritesOverviewState extends State<FavoritesOverview> {
 
   @override
   Widget build(BuildContext context) {
-    final favoritesPage = context
-        .findAncestorStateOfType<FavoritesPageState>()!;
+    final favoritesPage = FavoritesPageScope.of(context);
     final networkFavorites = _networkFavorites;
     final configuredNetworkCount = (appdata.settings['favorites'] as List).length;
     final localFolders = LocalFavoritesManager().folderNames;

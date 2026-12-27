@@ -4,7 +4,8 @@ import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/favorites.dart';
-import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/pages/favorites/favorite_actions.dart';
+import 'package:venera/pages/favorites/favorites_shared.dart';
 import 'package:venera/pages/settings/settings_page.dart';
 import 'package:venera/utils/translations.dart';
 
@@ -16,7 +17,7 @@ class FavoritesSideBar extends StatefulWidget {
     this.withAppbar = false,
   });
 
-  final FavoritesPageState? favPage;
+  final FavoritesPageController? favPage;
 
   final VoidCallback? onSelected;
 
@@ -27,7 +28,7 @@ class FavoritesSideBar extends StatefulWidget {
 }
 
 class _FavoritesSideBarState extends State<FavoritesSideBar> implements FolderList {
-  late FavoritesPageState favPage;
+  late FavoritesPageController favPage;
 
   var folders = <String>[];
 
@@ -49,8 +50,7 @@ class _FavoritesSideBarState extends State<FavoritesSideBar> implements FolderLi
 
   @override
   void initState() {
-    favPage = widget.favPage ??
-        context.findAncestorStateOfType<FavoritesPageState>()!;
+    favPage = widget.favPage ?? FavoritesPageScope.read(context);
     favPage.folderList = this;
     folders = LocalFavoritesManager().folderNames;
     findNetworkFolders();

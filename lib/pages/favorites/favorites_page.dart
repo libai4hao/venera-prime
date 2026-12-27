@@ -18,11 +18,9 @@ import 'package:venera/pages/favorites/side_bar.dart';
 import 'package:venera/utils/translations.dart';
 
 export 'package:venera/pages/favorites/favorite_actions.dart';
-export 'package:venera/pages/favorites/favorites_overview.dart';
 export 'package:venera/pages/favorites/favorites_shared.dart';
-export 'package:venera/pages/favorites/local_favorites_page.dart';
-export 'package:venera/pages/favorites/network_favorites_page.dart';
-export 'package:venera/pages/favorites/side_bar.dart';
+export 'package:venera/pages/favorites/network_favorites_page.dart'
+    show NetworkFavoritePage;
 
 class FavoritesPage extends StatefulWidget {
   const FavoritesPage({super.key, this.initialLocalFolder});
@@ -33,18 +31,33 @@ class FavoritesPage extends StatefulWidget {
   State<FavoritesPage> createState() => FavoritesPageState();
 }
 
-class FavoritesPageState extends State<FavoritesPage> {
-  String? folder;
+class FavoritesPageState extends State<FavoritesPage>
+    implements FavoritesPageController {
+  String? _folder;
 
-  bool isNetwork = false;
+  bool _isNetwork = false;
 
   bool _openLocalSearch = false;
 
-  FolderList? folderList;
+  FolderList? _folderList;
+
+  @override
+  String? get folder => _folder;
+
+  @override
+  bool get isNetwork => _isNetwork;
+
+  @override
+  FolderList? get folderList => _folderList;
+
+  @override
+  set folderList(FolderList? value) => _folderList = value;
 
   // Home shortcuts are pushed routes, not the persistent Favorites tab.
+  @override
   bool get isFolderShortcut => widget.initialLocalFolder != null;
 
+  @override
   Widget buildLeading(BuildContext context) {
     if (isFolderShortcut) {
       return IconButton(
@@ -63,10 +76,11 @@ class FavoritesPageState extends State<FavoritesPage> {
         : const SizedBox();
   }
 
+  @override
   void setFolder(bool isNetwork, String? folder) {
     setState(() {
-      this.isNetwork = isNetwork;
-      this.folder = folder;
+      _isNetwork = isNetwork;
+      _folder = folder;
       _openLocalSearch = false;
     });
     _saveFolderSelection(isNetwork, folder);
@@ -74,13 +88,14 @@ class FavoritesPageState extends State<FavoritesPage> {
 
   void searchLocalFavorites() {
     setState(() {
-      isNetwork = false;
-      folder = kLocalAllFolderLabel;
+      _isNetwork = false;
+      _folder = kLocalAllFolderLabel;
       _openLocalSearch = true;
     });
     _saveFolderSelection(false, kLocalAllFolderLabel);
   }
 
+  @override
   VoidCallback? folderTitleTapAction(BuildContext context) {
     final action = FavoriteFolderTitleAction.fromStorage(
       appdata.settings['favoriteFolderTitleAction'],
@@ -111,17 +126,17 @@ class FavoritesPageState extends State<FavoritesPage> {
   void initState() {
     var data = appdata.implicitData['favoriteFolder'];
     if (data != null) {
-      folder = data['name'];
-      isNetwork = data['isNetwork'] ?? false;
+      _folder = data['name'];
+      _isNetwork = data['isNetwork'] ?? false;
     }
     if (widget.initialLocalFolder != null) {
-      folder = widget.initialLocalFolder;
-      isNetwork = false;
+      _folder = widget.initialLocalFolder;
+      _isNetwork = false;
     }
-    if (folder != null
-        && !isNetwork
-        && !LocalFavoritesManager().existsFolder(folder!)) {
-      folder = null;
+    if (_folder != null &&
+        !_isNetwork &&
+        !LocalFavoritesManager().existsFolder(_folder!)) {
+      _folder = null;
     }
     ComicSourceManager().addListener(_onComicSourcesChanged);
     super.initState();
@@ -135,29 +150,34 @@ class FavoritesPageState extends State<FavoritesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final body = IconTheme(
-      data: IconThemeData(color: Theme.of(context).colorScheme.secondary),
-      child: Stack(
-        children: [
-          AnimatedPositioned(
-            left: context.width <= kFavoritesTwoPanelChangeWidth
-                ? -kFavoritesLeftBarWidth
-                : 0,
-            top: 0,
-            bottom: 0,
-            duration: const Duration(milliseconds: 200),
-            child: (const FavoritesSideBar()).fixWidth(kFavoritesLeftBarWidth),
-          ),
-          Positioned(
-            top: 0,
-            left: context.width <= kFavoritesTwoPanelChangeWidth
-                ? 0
-                : kFavoritesLeftBarWidth,
-            right: 0,
-            bottom: 0,
-            child: buildBody(),
-          ),
-        ],
+    final body = FavoritesPageScope(
+      controller: this,
+      child: IconTheme(
+        data: IconThemeData(color: Theme.of(context).colorScheme.secondary),
+        child: Stack(
+          children: [
+            AnimatedPositioned(
+              left: context.width <= kFavoritesTwoPanelChangeWidth
+                  ? -kFavoritesLeftBarWidth
+                  : 0,
+              top: 0,
+              bottom: 0,
+              duration: const Duration(milliseconds: 200),
+              child: (const FavoritesSideBar()).fixWidth(
+                kFavoritesLeftBarWidth,
+              ),
+            ),
+            Positioned(
+              top: 0,
+              left: context.width <= kFavoritesTwoPanelChangeWidth
+                  ? 0
+                  : kFavoritesLeftBarWidth,
+              right: 0,
+              bottom: 0,
+              child: buildBody(),
+            ),
+          ],
+        ),
       ),
     );
     final handlesNetworkBack = !isFolderShortcut && folder != null && isNetwork;
@@ -172,6 +192,7 @@ class FavoritesPageState extends State<FavoritesPage> {
     );
   }
 
+  @override
   void showFolderSelector() {
     Navigator.of(App.rootContext).push(PageRouteBuilder(
       barrierDismissible: true,
@@ -248,8 +269,8 @@ class FavoritesPageState extends State<FavoritesPage> {
             withAppbar: false,
           );
         }
-        folder = null;
-        isNetwork = false;
+        _folder = null;
+        _isNetwork = false;
         return buildBody();
       } else {
         return NetworkFavoritePage(favoriteData,

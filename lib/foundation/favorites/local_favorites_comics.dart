@@ -311,10 +311,12 @@ extension LocalFavoritesComics on LocalFavoritesManager {
     if (!existsFolder(targetFolder)) {
       throw Exception("Target folder does not exist");
     }
+    final targetTable = _favoriteTable(targetFolder);
+    final sourceTable = _favoriteTable(sourceFolder);
 
     var res = _db.select(
       """
-    select * from "$targetFolder"
+    select * from $targetTable
     where id == ? and type == ?;
   """,
       [id, type.value],
@@ -326,9 +328,9 @@ extension LocalFavoritesComics on LocalFavoritesManager {
 
     _db.execute(
       """
-      insert into "$targetFolder" (id, name, author, type, tags, cover_path, time, display_order)
+      insert into $targetTable (id, name, author, type, tags, cover_path, time, display_order)
       select id, name, author, type, tags, cover_path, time, ?
-      from "$sourceFolder"
+      from $sourceTable
       where id == ? and type == ?;
     """,
       [minValue(targetFolder) - 1, id, type.value],
@@ -336,7 +338,7 @@ extension LocalFavoritesComics on LocalFavoritesManager {
 
     _db.execute(
       """
-    delete from "$sourceFolder"
+    delete from $sourceTable
     where id == ? and type == ?;
   """,
       [id, type.value],
@@ -371,18 +373,20 @@ extension LocalFavoritesComics on LocalFavoritesManager {
       }
     }
     if (targets.isEmpty || items.isEmpty) return;
+    final sourceTable = _favoriteTable(sourceFolder);
 
     _db.execute("BEGIN TRANSACTION");
     try {
       for (final targetFolder in targets) {
+        final targetTable = _favoriteTable(targetFolder);
         var displayOrder = maxValue(targetFolder) + 1;
         for (final item in items) {
           _db.execute(
             """
-            insert or ignore into "$targetFolder"
+            insert or ignore into $targetTable
               (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
             select id, name, author, type, tags, cover_path, time, translated_tags, ?
-            from "$sourceFolder"
+            from $sourceTable
             where id == ? and type == ?;
           """,
             [displayOrder, item.id, item.type.value],
@@ -393,7 +397,7 @@ extension LocalFavoritesComics on LocalFavoritesManager {
       for (final item in items) {
         _db.execute(
           """
-          delete from "$sourceFolder"
+          delete from $sourceTable
           where id == ? and type == ?;
         """,
           [item.id, item.type.value],
@@ -430,16 +434,18 @@ extension LocalFavoritesComics on LocalFavoritesManager {
       return;
     }
 
+    final targetTable = _favoriteTable(targetFolder);
+    final sourceTable = _favoriteTable(sourceFolder);
     _db.execute("BEGIN TRANSACTION");
     var displayOrder = maxValue(targetFolder) + 1;
     try {
       for (var item in items) {
         _db.execute(
           """
-          insert or ignore into "$targetFolder"
+          insert or ignore into $targetTable
             (id, name, author, type, tags, cover_path, time, translated_tags, display_order)
           select id, name, author, type, tags, cover_path, time, translated_tags, ?
-          from "$sourceFolder"
+          from $sourceTable
           where id == ? and type == ?;
         """,
           [displayOrder, item.id, item.type.value],
@@ -640,16 +646,16 @@ extension LocalFavoritesComics on LocalFavoritesManager {
 
   List<FavoriteItem> search(String keyword) {
     var keywordList = keyword.split(" ");
-    keyword = keywordList.first;
+    final keywordPattern = "%${keywordList.first}%";
     var comics = <FavoriteItem>{};
     for (var table in folderNames) {
-      keyword = "%$keyword%";
+      final quotedTable = _favoriteTable(table);
       var res = _db.select(
         """
-        SELECT * FROM "$table" 
+        SELECT * FROM $quotedTable
         WHERE name LIKE ? OR author LIKE ? OR tags LIKE ? OR translated_tags LIKE ?;
       """,
-        [keyword, keyword, keyword, keyword],
+        [keywordPattern, keywordPattern, keywordPattern, keywordPattern],
       );
       for (var comic in res) {
         comics.add(FavoriteItem.fromRow(comic));

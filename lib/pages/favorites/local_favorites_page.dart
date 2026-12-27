@@ -11,7 +11,8 @@ import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
-import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/pages/favorites/favorite_actions.dart';
+import 'package:venera/pages/favorites/favorites_shared.dart';
 import 'package:venera/pages/reader/reader.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/opencc.dart';
@@ -38,7 +39,7 @@ class LocalFavoritesPage extends StatefulWidget {
 }
 
 class _LocalFavoritesPageState extends State<LocalFavoritesPage> {
-  late FavoritesPageState favPage;
+  late FavoritesPageController favPage;
 
   late List<FavoriteItem> comics;
 
@@ -211,7 +212,7 @@ class _LocalFavoritesPageState extends State<LocalFavoritesPage> {
     searchMode = widget.initialSearch;
     readFilterSelect = appdata.implicitData["local_favorites_read_filter"] ??
         readFilterList[0];
-    favPage = context.findAncestorStateOfType<FavoritesPageState>()!;
+    favPage = FavoritesPageScope.read(context);
     if (!isAllFolder) {
       var (a, b) = LocalFavoritesManager().findLinked(widget.folder);
       networkSource = a;

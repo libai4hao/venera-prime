@@ -5,7 +5,8 @@ import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/consts.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/network/cache.dart';
-import 'package:venera/pages/favorites/favorites_page.dart';
+import 'package:venera/pages/favorites/favorite_actions.dart';
+import 'package:venera/pages/favorites/favorites_shared.dart';
 import 'package:venera/utils/translations.dart';
 
 Future<bool> _deleteComic(
@@ -94,15 +95,12 @@ class _NormalFavoritePageState extends State<_NormalFavoritePage> {
   final comicListKey = GlobalKey<ComicListState>();
 
   void showFolders() {
-    context
-        .findAncestorStateOfType<FavoritesPageState>()!
-        .showFolderSelector();
+    FavoritesPageScope.of(context).showFolderSelector();
   }
 
   @override
   Widget build(BuildContext context) {
-    final favoritesPage = context
-        .findAncestorStateOfType<FavoritesPageState>()!;
+    final favoritesPage = FavoritesPageScope.of(context);
     return ComicList(
       key: comicListKey,
       leadingSliver: SliverAppbar(
@@ -193,9 +191,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
   Map<String, String>? folders;
 
   void showFolders() {
-    context
-        .findAncestorStateOfType<FavoritesPageState>()!
-        .showFolderSelector();
+    FavoritesPageScope.of(context).showFolderSelector();
   }
 
   void loadPage() async {
@@ -218,8 +214,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final favoritesPage = context
-        .findAncestorStateOfType<FavoritesPageState>()!;
+    final favoritesPage = FavoritesPageScope.of(context);
     var sliverAppBar = SliverAppbar(
       style:
           context.width < changePoint ? AppbarStyle.shadow : AppbarStyle.blur,
