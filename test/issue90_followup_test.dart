@@ -25,6 +25,18 @@ import 'package:venera/utils/translations.dart';
 
 import 'support/temp_cleanup.dart';
 
+Future<void> waitUntil(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 3),
+  String? reason,
+}) async {
+  final watch = Stopwatch()..start();
+  while (!condition() && watch.elapsed < timeout) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  expect(condition(), isTrue, reason: reason);
+}
+
 class _TestSource implements ComicSource {
   _TestSource(
     this.key, {
@@ -273,7 +285,10 @@ void main() {
             ..addAll([taskA1, taskA2, taskB1]);
 
           manager.retryAllErroredDownloads();
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await waitUntil(
+            () => taskA1.isRunning && started.length == 1,
+            reason: 'retry should schedule the first task',
+          );
 
           expect(taskA1.isError, isFalse);
           expect(taskA2.isError, isFalse);
@@ -306,7 +321,10 @@ void main() {
             ..addAll([taskA1b, taskA2b, taskB1b]);
 
           manager.retryAllErroredDownloads();
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await waitUntil(
+            () => taskA1b.isRunning && taskB1b.isRunning,
+            reason: 'retry should fill both concurrency slots',
+          );
 
           expect(taskA1b.isRunning, isTrue);
           expect(taskA2b.isRunning, isFalse);
@@ -321,7 +339,10 @@ void main() {
 
           // Single-task retryAllFailures() preserves manual immediate start.
           taskA2b.retryAllFailures();
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await waitUntil(
+            () => taskA2b.isRunning && !taskA1b.isRunning,
+            reason: 'manual single-task retry should start immediately',
+          );
           expect(taskA2b.isRunning, isTrue);
           expect(taskA1b.isRunning, isFalse);
 
