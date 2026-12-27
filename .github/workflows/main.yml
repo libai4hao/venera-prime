@@ -115,6 +115,7 @@ jobs:
       - name: Run tool checks and tests
         shell: pwsh
         run: |
+          python tool/check_fork_invariants.py
           python tool/check_translation.py
           python tool/test_release_identity.py
           python tool/test_alt_store.py

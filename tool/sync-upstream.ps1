@@ -5,7 +5,8 @@
 .DESCRIPTION
     默认只做只读检查并打印计划（dry-run），不改动仓库。
     dry-run 会用试合并（git merge-tree --write-tree，不改工作区与索引）预估与目标提交的冲突文件。
-    加 -Execute 才会创建备份分支、执行 rebase / merge、移动 upstream 分支、跑 analyze。
+    加 -Execute 才会创建备份分支、执行 rebase / merge、移动 upstream 分支，并在推送前跑
+    fork 不变量 / 翻译 / 版本校验与 analyze。
     加 -Push 才会在 rebase 成功后强推（使用 --force-with-lease，带上推送前记录的旧 SHA）。
 
     目标提交的选取规则：
@@ -41,7 +42,7 @@
     merge 模式用普通推送，并先校验 origin 没有本地缺失的提交。
 
 .PARAMETER SkipVerify
-    -Execute 后不跑 flutter analyze。
+    -Execute 后不跑 fork 校验与 flutter analyze。
 
 .PARAMETER FinalizeFiles
     允许出现在标签与远端 master 之间的"发布收尾"文件清单（逗号分隔，支持 * 通配），
@@ -92,6 +93,8 @@ function Write-Plan { param([string]$Text) Write-Host "    [dry-run] $Text" -For
 
 function Invoke-Git {
     param([string[]]$ArgumentList, [switch]$AllowFail)
+    # PowerShell 5.1 下 2>&1 会把 git 写到 stderr 的进度提示当成终止错误，函数内临时放宽
+    $ErrorActionPreference = 'Continue'
     $output = & git @ArgumentList 2>&1
     if ($LASTEXITCODE -ne 0) {
         if ($AllowFail) { return $null }
@@ -103,6 +106,7 @@ function Invoke-Git {
 # 只关心退出码的 git 调用（例如 merge-base --is-ancestor，成功时不输出内容）
 function Test-Git {
     param([string[]]$ArgumentList)
+    $ErrorActionPreference = 'Continue'
     & git @ArgumentList *> $null
     return ($LASTEXITCODE -eq 0)
 }
@@ -110,6 +114,7 @@ function Test-Git {
 # 执行可能产生冲突的同步动作，失败时打印冲突文件与放弃命令
 function Invoke-GitSync {
     param([string[]]$ArgumentList, [string]$AbortCommand)
+    $ErrorActionPreference = 'Continue'
     $output = & git @ArgumentList 2>&1
     $code = $LASTEXITCODE
     if ($code -ne 0) {
@@ -140,6 +145,7 @@ function Resolve-BackupName {
 # 注意：会在对象库写入临时树对象；rebase 模式逐个重放本地提交，实际冲突可能多于该预检，结果仅供参考
 function Get-MergePreview {
     param([string]$BranchName, [string]$Target)
+    $ErrorActionPreference = 'Continue'
     $output = @(& git merge-tree --write-tree --name-only --no-messages $BranchName $Target 2>$null)
     $code = $LASTEXITCODE
     if ($code -eq 0) { return @{ Supported = $true; Clean = $true; Files = @() } }
@@ -274,6 +280,9 @@ try {
         if ($Merge) { Write-Plan "git merge --no-ff --no-edit $target" }
         else { Write-Plan "git rebase $target" }
         Write-Plan "git branch -f upstream $target"
+        Write-Plan 'python tool/check_fork_invariants.py'
+        Write-Plan 'python tool/check_translation.py'
+        Write-Plan 'python tool/check_version.py'
         Write-Plan 'flutter analyze --no-pub'
         if ($Push) {
             if ($Merge) { Write-Plan ("git push origin {0}" -f $Branch) }
@@ -314,6 +323,16 @@ try {
     Invoke-Git @('branch','-f','upstream',$target) | Out-Null
 
     if (-not $SkipVerify) {
+        Write-Step 'fork 不变量、翻译与版本校验'
+        $python = Get-Command python -ErrorAction SilentlyContinue
+        if (-not $python) { $python = Get-Command python3 -ErrorAction SilentlyContinue }
+        if (-not $python) { throw '找不到 python，无法执行 fork 校验' }
+        foreach ($check in @('tool/check_fork_invariants.py','tool/check_translation.py','tool/check_version.py')) {
+            if (-not (Test-Path -LiteralPath $check)) { throw "缺少 fork 校验脚本：$check" }
+            & $python.Source $check
+            if ($LASTEXITCODE -ne 0) { throw "fork 校验失败：$check，先修问题再推送" }
+        }
+
         Write-Step 'flutter analyze --no-pub'
         $flutterVersion = @(& flutter --version 2>$null | Select-Object -First 1)
         if ($flutterVersion.Count -gt 0 -and $flutterVersion[0]) {

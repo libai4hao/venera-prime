@@ -8,7 +8,9 @@
     1. 本地与上游修改同一行时，dry-run 预检应列出冲突文件；
     2. 预检输出不应混入 Auto-merging / CONFLICT 等提示行；
     3. 同一场景下 -Execute 应报告冲突文件与 git merge --abort，并留下冲突状态；
-    4. 双方修改不同文件时，预检应报告无冲突。
+    4. 双方修改不同文件时，预检应报告无冲突；
+    5. clean 场景下 -Execute -Merge -SkipVerify -Push 应完成合并并推送；
+    6. 同步后 fork 不变量校验失败时，应返回非 0、跳过 analyze 且不推送。
 
 .NOTES
     需同时兼容 PowerShell 5.1 与 PowerShell 7；冲突预检依赖 git 2.38+ 的 merge-tree --write-tree。
@@ -121,6 +123,44 @@ try {
     $dry2 = Invoke-SyncScript $f2.Local @()
     Assert-Check 'clean dry-run 退出码为 0' ($dry2.Code -eq 0) ("exit=" + $dry2.Code + "`n" + $dry2.Text)
     Assert-Check 'clean dry-run 报告无冲突' ($dry2.Text -match '预计无冲突') $dry2.Text
+
+    Write-Host '== 场景 3：clean 同步成功并推送'
+    $f3 = New-SyncFixture 'success'
+    [System.IO.File]::WriteAllText((Join-Path $f3.Local 'a.txt'), "l1`nFORK`nl3`n")
+    Invoke-Git $f3.Local @('commit', '-q', '-a', '-m', 'fork')
+    [System.IO.File]::WriteAllText((Join-Path $f3.Other 'b.txt'), "upstream`n")
+    Invoke-Git $f3.Other @('add', '-A')
+    Invoke-Git $f3.Other @('commit', '-q', '-m', 'upstream')
+    Invoke-Git $f3.Other @('push', '-q', 'origin', 'master')
+    Invoke-Git $f3.Local @('fetch', '-q', 'up')
+
+    $exec3 = Invoke-SyncScript $f3.Local @('-Execute', '-SkipVerify', '-Push')
+    Assert-Check 'clean -Execute 退出码为 0' ($exec3.Code -eq 0) ("exit=" + $exec3.Code + "`n" + $exec3.Text)
+    Assert-Check 'clean -Execute 输出推送与完成步骤' ($exec3.Text -match '推送 master（普通推送）' -and $exec3.Text -match '==> 完成') $exec3.Text
+    $up3 = Join-Path (Split-Path -Parent $f3.Local) 'up.git'
+    $originHead3 = (& git -C $up3 rev-parse 'refs/heads/master' 2>$null | Out-String).Trim()
+    $localHead3 = (& git -C $f3.Local rev-parse HEAD 2>$null | Out-String).Trim()
+    Assert-Check 'clean -Execute 后远端与本地一致' ($originHead3 -eq $localHead3 -and $localHead3 -ne '') ("origin=$originHead3 local=$localHead3")
+
+    Write-Host '== 场景 4：fork 校验失败时阻止推送'
+    $f4 = New-SyncFixture 'invariant-fail'
+    [System.IO.File]::WriteAllText((Join-Path $f4.Local 'a.txt'), "l1`nFORK`nl3`n")
+    Invoke-Git $f4.Local @('commit', '-q', '-a', '-m', 'fork')
+    [System.IO.File]::WriteAllText((Join-Path $f4.Other 'b.txt'), "upstream`n")
+    Invoke-Git $f4.Other @('add', '-A')
+    Invoke-Git $f4.Other @('commit', '-q', '-m', 'upstream')
+    Invoke-Git $f4.Other @('push', '-q', 'origin', 'master')
+    Invoke-Git $f4.Local @('fetch', '-q', 'up')
+    $up4 = Join-Path (Split-Path -Parent $f4.Local) 'up.git'
+    $before4 = (& git -C $up4 rev-parse 'refs/heads/master' 2>$null | Out-String).Trim()
+    [System.IO.File]::WriteAllText((Join-Path $f4.Local 'tool\check_fork_invariants.py'), "import sys`nprint('::error::stub invariant failure', file=sys.stderr)`nraise SystemExit(1)`n")
+
+    $exec4 = Invoke-SyncScript $f4.Local @('-Execute', '-Push')
+    Assert-Check 'fork 校验失败时 -Execute 返回非 0' ($exec4.Code -ne 0) ("exit=" + $exec4.Code + "`n" + $exec4.Text)
+    Assert-Check 'fork 校验失败输出明确错误' ($exec4.Text -match 'fork 校验失败：tool/check_fork_invariants\.py') $exec4.Text
+    Assert-Check 'fork 校验失败时未运行 flutter analyze' (-not ($exec4.Text -match 'flutter analyze --no-pub')) $exec4.Text
+    $after4 = (& git -C $up4 rev-parse 'refs/heads/master' 2>$null | Out-String).Trim()
+    Assert-Check 'fork 校验失败时未推送远端' ($after4 -eq $before4) ("before=$before4 after=$after4")
 }
 finally {
     if (Test-Path -LiteralPath $tempRoot) {
