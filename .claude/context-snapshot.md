@@ -48,7 +48,8 @@
 | `lib/foundation/history.dart` | 历史 SQLite（`history.db`）建表、迁移、查询与写入 |
 | `lib/foundation/favorites.dart` | 本地收藏 SQLite 入口库（`local_favorite.db`，按文件夹动态建表）；拆分为 `lib/foundation/favorites/` 下 6 个 part 模块（模型、管理器核心、收藏夹、漫画操作、更新追踪、导入导出） |
 | `lib/pages/favorites/` | 收藏页：`FavoritesPage` 与 overview、side_bar、local/network 页面及 `favorite_actions.dart` 为独立 library，共享 `favorites_shared.dart`（`FavoritesPageController` 接口与 `FavoritesPageScope` 解耦） |
-| `lib/foundation/local.dart` | 本地漫画与下载管理（本地库 SQLite）、存储路径迁移/原地接管（`migrateStoragePath` / `adoptExistingPath`）、重复副本模型、metadata 回填 |
+| `lib/foundation/local.dart` | 本地漫画与下载管理入口库（本地库 SQLite）、存储路径迁移/原地接管、重复副本模型、metadata 回填；拆分为 `lib/foundation/local/` 下 7 个 part（模型、核心管理器、存储位置、数据库、扫描、下载队列、删除） |
+| `lib/network/download.dart` | 下载任务入口库；拆分为 `lib/network/download/` 下 11 个 part（failure、task、images task 主体与 staging/planning/lifecycle/resume 辅助、archive、wrapper、retry、传输速率） |
 | `lib/foundation/local_library.dart` | 本地库虚拟分类（`local_folders` / `local_placement` 表）：分类不移动实际文件 |
 | `lib/foundation/chapter_trim.dart` | 按漫画（source + comic key）记录首尾跳过页数，`apply()` 计算可见页与偏移，供阅读器使用 |
 | `lib/foundation/read_later.dart` / `reading_statistics.dart` | 稍后再读 / 阅读统计 SQLite |
@@ -70,7 +71,8 @@
 | `lib/utils/chapter_title_sort.dart` | 章节名混合排序：中英文前缀、中文/全角数字、小数话号统一比较 |
 | `lib/pages/local_comics_page.dart` | 本地漫画列表：作者/语言/章节数/页数信息行、体积/来源页脚、虚拟分类、批量操作、多选 |
 | `lib/pages/local_restore_conflicts_page.dart` | 接管/迁移后列出新旧根同名目录（重复副本），可删除或改名为 `原名 (old copy)` |
-| `lib/pages/source_check.dart` | 单个与批量漫画源检测对话框（样例章节与图片，可中途停止） |
+| `lib/pages/comic_source_page.dart` | 漫画源管理页入口库；页面主体、管理页、源库目录、编辑文件、更新检查、登录页等拆分为 `lib/pages/comic_source_page/` 下 8 个 part，`source_check.dart` 为同库 part |
+| `lib/pages/source_check.dart` | 单个与批量漫画源检测对话框（样例章节与图片，可中途停止，`part of comic_source_page.dart`） |
 | `lib/pages/history_page.dart` | 历史记录列表：多选后批量下载（先经历史与本地收藏夹去重） |
 | `lib/pages/project_notice.dart` | 首次确认的项目说明（`ProjectNoticeReceipt` 独立存储，不入 appdata/备份） |
 | `lib/foundation/comic_type.dart` | `ComicType`（local / 网络源 key），参与模型身份判定 |

@@ -25,6 +25,8 @@ import 'package:venera/utils/handle_text_share.dart';
 import 'package:venera/utils/opencc.dart';
 import 'package:venera/utils/tags_translation.dart';
 import 'package:venera/utils/translations.dart';
+import 'package:venera/foundation/local.dart';
+
 import 'foundation/appdata.dart';
 
 extension _FutureInit<T> on Future<T> {

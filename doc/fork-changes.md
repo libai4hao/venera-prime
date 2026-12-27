@@ -34,5 +34,5 @@
 ## 已知取舍
 
 - 与上游同步使用 `merge --no-ff`，不重写 fork 历史；同步前 HEAD 会保存为 `backup/master-pre-sync-*` 分支。
-- fork 对设置页、`lib/foundation/local.dart`、`lib/network/download.dart` 等文件有较多改动，合并冲突优先保留本文件列出的行为，再用测试兜底。
+- fork 对设置页、`lib/foundation/local.dart`、`lib/network/download.dart`、`lib/pages/comic_source_page.dart` 等有较多改动；后三者已拆为各自同名子目录下的 part/扩展模块（入口文件只保留 imports 与 part 声明），合并冲突时优先保留本文件列出的行为，再用测试兜底。
 - 上游内部重构如果改变了本地库扫描/下载调度接口，优先适配上游结构，但保留上述外部可观察行为。
