@@ -41,7 +41,7 @@
 | `lib/foundation/context.dart` | `context.to()` / `pop()` / `toReplacement()` 导航扩展 |
 | `lib/foundation/res.dart` | `Res<T>` 统一结果类型（`error` / `data` / `subData`） |
 | `lib/foundation/comic_source/comic_source.dart` | `ComicSourceManager`：源装载、排序、更新状态与通知 |
-| `lib/foundation/comic_source/parser.dart` | 解析 JS 源，生成 search / loadInfo / favorites 等 Dart 闭包 |
+| `lib/foundation/comic_source/parser.dart` | 解析 JS 源，生成 search / loadInfo / favorites 等 Dart 闭包；拆为 `parser_metadata.dart`（账号/探索/分类/搜索）、`parser_favorites.dart`（漫画加载与收藏夹）、`parser_callbacks.dart`（评论/设置/归档等回调）三个扩展 part |
 | `lib/foundation/comic_source/models.dart` | `Comic`、`ComicDetails`、`Comment` 等模型与 JSON 映射 |
 | `lib/foundation/js_engine.dart` | QuickJS 单例与 JS↔Dart 消息桥（http / html / cookie / crypto / UI） |
 | `lib/network/app_dio.dart` | `AppDio`（Dio + rhttp 适配）、连接/发送/接收空闲超时、敏感信息脱敏日志、HTTP 错误文案 |
@@ -56,23 +56,26 @@
 | `lib/utils/data_sync.dart` | WebDAV 与备份导入导出、跨设备同步（按修订号选备份、超时与批处理触发） |
 | `lib/utils/download_backup.dart` | 导出备份时打包应用管理的下载漫画（`downloads/` 单独计数、解压后释放条目） |
 | `lib/pages/main_page.dart` | 主界面：Home / Favorites / Explore / Categories 四页与侧栏动作 |
+| `lib/pages/home_page.dart` | 首页入口库；拆为 `lib/pages/home/` 下 5 个 part（首页与随机动作/搜索、稍后再读与阅读统计、同步与历史、本地/导入/源组件、图片收藏与图表） |
 | `lib/pages/search_page.dart` | 搜索入口与新旧搜索记录切换，跳转 `SearchResultPage` 或聚合搜索 |
 | `lib/pages/aggregated_search_page.dart` | 聚合搜索：`aggregateSelection()` 合并已启用源与用户保存的自选源 |
 | `lib/pages/search_result_page.dart` | 搜索分页列表，绑定 `source.searchPageData.loadPage/loadNext`，退出时同步进度 |
 | `lib/components/search_results_list.dart` | 搜索专用分页列表组件：页码恢复、游标源逐页补齐、页间分隔与页码标注 |
 | `lib/utils/search_options.dart` | 搜索选项 schema 快照与白名单校验（选项变更回退第 1 页） |
-| `lib/components/comic.dart` | 漫画卡片/网格/列表通用组件，点击进入 `ComicPage` |
-| `lib/pages/comic_details_page/comic_page.dart` | 详情页：`loadComicInfo`、章节、收藏、评论、进入阅读器 |
+| `lib/components/comic.dart` | 漫画卡片/网格/列表通用组件与共享辅助函数；组件拆为 `lib/components/comic/` 下 4 个 part（comic_tile、comic_list、comic_rating、simple_comic_tile） |
+| `lib/pages/comic_details_page/comic_page.dart` | 详情页：`loadComicInfo`、章节、收藏、评论、进入阅读器；`comic_page_widgets.dart` 为同库 part（动作按钮、选章下载、加载占位） |
 | `lib/pages/comic_details_page/actions.dart` | 详情页动作：含下载选章窗口的长按拖选与边缘自动滚动 |
-| `lib/pages/reader/reader.dart` | 阅读器：分页、手势、预载，节流写回历史；连续/瀑布流/双页模式；应用 `chapter_trim` |
+| `lib/pages/reader/reader.dart` | 阅读器入口库：分页、预载、节流写回历史；核心 `Reader`/`_ReaderState` 在 `reader_state.dart` part，`scaffold*.dart` 分拆顶栏/底栏/控制与小组件，`images*.dart` 分拆图库/连续/滑动进度，瀑布流/手势/章节/评论等仍为同库 part |
 | `lib/pages/reader/waterfall.dart` | 瀑布流跨章节连续阅读（`_WaterfallMode`，`part of reader.dart`） |
 | `lib/utils/reader_spread_geometry.dart` | 双页排版几何：宽图判定、统一页高、封面/尾页空位预留 |
 | `lib/utils/reader_page_layout.dart` | 阅读页排版（单页/双页/连续，配对与聚焦） |
 | `lib/utils/chapter_title_sort.dart` | 章节名混合排序：中英文前缀、中文/全角数字、小数话号统一比较 |
-| `lib/pages/local_comics_page.dart` | 本地漫画列表：作者/语言/章节数/页数信息行、体积/来源页脚、虚拟分类、批量操作、多选 |
+| `lib/pages/local_comics_page.dart` | 本地漫画列表：作者/语言/章节数/页数信息行、体积/来源页脚、虚拟分类、批量操作、多选；`local_comics_page_actions.dart` 与 `local_comics_actions.dart` 为同库 part |
 | `lib/pages/local_restore_conflicts_page.dart` | 接管/迁移后列出新旧根同名目录（重复副本），可删除或改名为 `原名 (old copy)` |
 | `lib/pages/comic_source_page.dart` | 漫画源管理页入口库；页面主体、管理页、源库目录、编辑文件、更新检查、登录页等拆分为 `lib/pages/comic_source_page/` 下 8 个 part，`source_check.dart` 为同库 part |
 | `lib/pages/source_check.dart` | 单个与批量漫画源检测对话框（样例章节与图片，可中途停止，`part of comic_source_page.dart`） |
+| `lib/pages/settings/settings_page.dart` | 设置页入口库；`app.dart` 保留 `AppSettings`，WebDAV QR、日志页、WebDAV 设置与搜索索引拆为 `webdav_qr.dart`、`logs_page.dart`、`webdav_setting.dart`、`settings_search_index.dart` 等 part |
+| `lib/pages/favorites/local_favorites_page.dart` | 本地收藏页；重排、更新页数、筛选对话框拆为同库 part `local_favorites_dialogs.dart` |
 | `lib/pages/history_page.dart` | 历史记录列表：多选后批量下载（先经历史与本地收藏夹去重） |
 | `lib/pages/project_notice.dart` | 首次确认的项目说明（`ProjectNoticeReceipt` 独立存储，不入 appdata/备份） |
 | `lib/foundation/comic_type.dart` | `ComicType`（local / 网络源 key），参与模型身份判定 |

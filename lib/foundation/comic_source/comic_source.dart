@@ -29,6 +29,9 @@ part 'category.dart';
 part 'favorites.dart';
 
 part 'parser.dart';
+part 'parser_metadata.dart';
+part 'parser_favorites.dart';
+part 'parser_callbacks.dart';
 
 part 'models.dart';
 
