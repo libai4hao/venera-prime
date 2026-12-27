@@ -123,6 +123,45 @@ void main() {
     expect(steps.first['run'], contains('exit 1'));
     expect(steps.first['if'], contains("needs.*.result"));
   });
+  test('quality job gates builds on analyze, tests, and tool checks', () {
+    final workflow = loadYaml(
+      File('.github/workflows/main.yml').readAsStringSync(),
+    );
+    final jobs = workflow['jobs'] as YamlMap;
+    final quality = jobs['Quality'] as YamlMap;
+    expect(quality['runs-on'], 'windows-2025');
+    final steps = quality['steps'] as YamlList;
+    final commands = steps.map((step) => step['run'] ?? '').join('\n');
+    expect(commands, contains('flutter pub get'));
+    expect(commands, contains('flutter analyze --no-pub'));
+    expect(commands, contains('flutter build windows --debug --no-pub'));
+    expect(commands, contains('flutter test --no-pub --reporter compact'));
+    expect(commands, contains('tool/check_translation.py'));
+    expect(commands, contains('tool/test_release_identity.py'));
+    expect(commands, contains('tool/test_alt_store.py'));
+    expect(commands, contains('tool/test_sync_upstream.ps1'));
+    expect(
+      steps.any(
+        (step) =>
+            step['uses']?.toString().startsWith('actions/setup-python@') ==
+            true,
+      ),
+      isTrue,
+    );
+
+    for (final jobName in [
+      'Build_MacOS',
+      'Build_IOS',
+      'Build_Android',
+      'Build_Windows',
+      'Build_Linux',
+      'Build_Linux_ARM64',
+      'Release',
+    ]) {
+      expect((jobs[jobName] as YamlMap)['needs'], contains('Quality'));
+    }
+  });
+
   test('release uses validated metadata and automated identity gate', () {
     final workflow = loadYaml(
       File('.github/workflows/main.yml').readAsStringSync(),

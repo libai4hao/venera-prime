@@ -1,13 +1,14 @@
-# venera next version
-
-
-# venera-prime
+# Venera Prime (fork)
 [![flutter](https://img.shields.io/badge/flutter-3.41.4-blue)](https://flutter.dev/)
 
-
-This is an unofficial fork of Venera, independently maintained by a third party.
+This repository (`libai4hao/venera-prime`) is an unofficial fork of [venera-app/venera-prime](https://github.com/venera-app/venera-prime), maintained independently with extra local-library, storage-migration, backup, and release-pipeline changes.
 
 Venera Prime is a local comic reader that uses JavaScript scripts to access your personal comic collection, whether stored locally, on a NAS, or on other personal storage. Please do not use this software for illegal purposes.
+
+## Fork notes
+- Fork releases use `m`-prefixed tags (for example `m2.9.1`).
+- The AltStore feed is published from this fork's releases (`alt_store.json`).
+- Upstream synchronization uses `tool/sync-upstream.ps1`; see [Fork changes](doc/fork-changes.md) and [Release policy](doc/release-policy.md).
 
 ## Features
 - Read local comics
@@ -20,9 +21,9 @@ Venera Prime is a local comic reader that uses JavaScript scripts to access your
 
 ## Contributing
 
-Code contributions are welcome. Fork the repository and [open a pull request](https://github.com/venera-app/venera-prime/compare) against `master`. Describe what changed and how you tested it.
+Code contributions are welcome. Fork this repository and [open a pull request](https://github.com/libai4hao/venera-prime/compare) against `master`. Describe what changed and how you tested it.
 
-Use [Issues](https://github.com/venera-app/venera-prime/issues/new/choose) to report bugs or suggest features. If you used AI, include the model and its role at the end of your submission as described in [AGENTS.md](AGENTS.md#ai-参与披露).
+Use [Issues](https://github.com/libai4hao/venera-prime/issues) to report bugs or suggest features. If you used AI, include the model and its role at the end of your submission as described in [AGENTS.md](AGENTS.md#ai-参与披露).
 
 ## Build from source
 1. Clone the repository

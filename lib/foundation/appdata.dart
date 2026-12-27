@@ -170,6 +170,15 @@ class Appdata with Init {
     return result;
   }
 
+  /// Waits until all queued appdata/implicit-data persistence work finishes.
+  Future<void> flushPendingPersistence() async {
+    while (true) {
+      final pending = _pendingPersist;
+      if (pending == null) return;
+      await pending;
+    }
+  }
+
   Future<void> saveData([bool sync = true]) async {
     await _enqueuePersist(() async {
       var futures = <Future>[];

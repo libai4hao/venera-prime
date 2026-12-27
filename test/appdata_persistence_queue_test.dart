@@ -56,16 +56,7 @@ void main() {
 
         appdata.implicitData['persistQueueTest'] = 'implicit-second';
         appdata.writeImplicitData();
-        final watch = Stopwatch()..start();
-        while (watch.elapsed < const Duration(seconds: 2)) {
-          try {
-            final decoded =
-                jsonDecode(implicitFile.readAsStringSync())
-                    as Map<String, dynamic>;
-            if (decoded['persistQueueTest'] == 'implicit-second') break;
-          } catch (_) {}
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
+        await appdata.flushPendingPersistence();
         expect(
           jsonDecode(implicitFile.readAsStringSync())['persistQueueTest'],
           'implicit-second',

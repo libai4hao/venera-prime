@@ -88,8 +88,40 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: python3 tool/check_version.py
 
+  Quality:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version-file: pubspec.yaml
+          architecture: x64
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Flutter dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze --no-pub
+      - name: Build Windows debug libraries
+        run: flutter build windows --debug --no-pub
+      - name: Run Flutter tests
+        shell: pwsh
+        run: |
+          $env:PATH = "$PWD\build\windows\x64\runner\Debug;$env:PATH"
+          flutter test --no-pub --reporter compact
+      - name: Run tool checks and tests
+        shell: pwsh
+        run: |
+          python tool/check_translation.py
+          python tool/test_release_identity.py
+          python tool/test_alt_store.py
+          pwsh -NoProfile -File tool/test_sync_upstream.ps1
+
   Build_MacOS:
-    needs: Validate_Version
+    needs: [Validate_Version, Quality]
     if: ${{ github.event_name == 'release' || inputs.build_macos }}
     runs-on: macos-15
     timeout-minutes: 45
@@ -145,7 +177,7 @@ jobs:
           path: result/
 
   Build_IOS:
-    needs: Validate_Version
+    needs: [Validate_Version, Quality]
     if: ${{ github.event_name == 'release' || inputs.build_ios }}
     runs-on: macos-15
     timeout-minutes: 45
@@ -175,7 +207,7 @@ jobs:
           path: result/
 
   Build_Android:
-    needs: Validate_Version
+    needs: [Validate_Version, Quality]
     if: ${{ github.event_name == 'release' || inputs.build_android }}
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -247,7 +279,7 @@ jobs:
           path: build/app/outputs/apk/release
 
   Build_Windows:
-    needs: Validate_Version
+    needs: [Validate_Version, Quality]
     if: ${{ github.event_name == 'release' || inputs.build_windows }}
     runs-on: windows-2025
     timeout-minutes: 45
@@ -274,7 +306,7 @@ jobs:
           path: build/windows/Venera-*
 
   Build_Linux:
-    needs: Validate_Version
+    needs: [Validate_Version, Quality]
     if: ${{ github.event_name == 'release' || inputs.build_linux }}
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -289,7 +321,7 @@ jobs:
           flutter pub get
           sudo apt-get update -y
           sudo apt-get install -y ninja-build libgtk-3-dev libwebkit2gtk-4.1-dev
-          dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git
+          dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git --git-ref 3777c91b6b1cc0b7c03357c67ca216d4313c3db5
       - run: python3 debian/build.py x64
       - run: dart run flutter_to_arch
       - run: |
@@ -315,7 +347,7 @@ jobs:
           path: build/linux/arch/
 
   Build_Linux_ARM64:
-    needs: Validate_Version
+    needs: [Validate_Version, Quality]
     if: ${{ github.event_name == 'release' || inputs.build_linux_arm64 }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
@@ -331,7 +363,7 @@ jobs:
           flutter pub get
           sudo apt-get update -y
           sudo apt-get install -y ninja-build libgtk-3-dev libwebkit2gtk-4.1-dev
-          dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git
+          dart pub global activate -s git https://github.com/venera-app/flutter_to_debian.git --git-ref 3777c91b6b1cc0b7c03357c67ca216d4313c3db5
       - name: "Patch font"
         run: |
           dart run patch/font.dart
@@ -351,7 +383,7 @@ jobs:
 
   Release:
     runs-on: ubuntu-22.04
-    needs: [Validate_Version, Build_MacOS, Build_IOS, Build_Android, Build_Windows, Build_Linux, Build_Linux_ARM64]
+    needs: [Validate_Version, Quality, Build_MacOS, Build_IOS, Build_Android, Build_Windows, Build_Linux, Build_Linux_ARM64]
     if: ${{ always() && (github.event_name == 'release' || inputs.publish_release) && needs.Validate_Version.result == 'success' }}
     steps:
       - name: Require successful platform builds

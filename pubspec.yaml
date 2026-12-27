@@ -11,8 +11,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  path_provider: any
-  intl: any
+  path_provider: ^2.1.5
+  intl: ^0.20.2
   window_manager: ^0.5.1
   sqlite3: ^2.7.4
   sqlite3_flutter_libs: ^0.5.30
@@ -99,6 +99,7 @@ dev_dependencies:
   flutter_to_debian: 
     git:
       url: https://github.com/venera-app/flutter_to_debian.git
+      ref: 3777c91b6b1cc0b7c03357c67ca216d4313c3db5
 
 flutter:
   uses-material-design: true
@@ -116,7 +117,7 @@ flutter_to_arch:
   icon: debian/gui/venera.png
   categories: Utility
   keywords: Flutter;comic;images;
-  url: https://github.com/venera-app/venera-prime
+  url: https://github.com/libai4hao/venera-prime
   depends:
     - gtk3
     - webkit2gtk-4.1

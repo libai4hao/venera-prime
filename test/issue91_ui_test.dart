@@ -101,13 +101,20 @@ const _kPng1x1 = <int>[
 ];
 
 Future<void> _drainAppdataSaves(WidgetTester tester) async {
-  for (var i = 0; i < 12; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 10)),
-    );
-    await tester.pump(const Duration(milliseconds: 25));
-  }
   await tester.pump(const Duration(seconds: 2));
+  var done = false;
+  appdata.flushPendingPersistence().whenComplete(() => done = true);
+  // IO completions run on the real event loop while queued continuations need
+  // fake-async pumps, so alternate both until the persistence queue drains.
+  for (var i = 0; i < 100 && !done; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump(const Duration(milliseconds: 5));
+  }
+  expect(done, isTrue, reason: 'appdata persistence did not drain');
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pump();
 }
 
 ComicSource _customSource({

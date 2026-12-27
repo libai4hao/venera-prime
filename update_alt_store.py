@@ -8,7 +8,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
-REPOSITORY = "venera-app/venera-prime"
+REPOSITORY = "libai4hao/venera-prime"
 BUNDLE_ID = "com.github.wgh136.venera.prime"
 
 

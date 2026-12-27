@@ -132,12 +132,21 @@ void main() {
       } finally {
         await tester.pumpWidget(const SizedBox());
         await settle();
-        for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+        await tester.pump(const Duration(seconds: 2));
+        var done = false;
+        appdata.flushPendingPersistence().whenComplete(() => done = true);
+        for (var i = 0; i < 100 && !done; i++) {
           await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
           );
-          await tester.pump(const Duration(milliseconds: 30));
+          await tester.pump(const Duration(milliseconds: 5));
         }
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
         manager.close();
         appdata.restoreMemorySnapshot(snapshot);
         appdata.implicitData
