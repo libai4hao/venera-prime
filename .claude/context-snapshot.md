@@ -84,7 +84,7 @@
 | `.github/workflows/dispatch-release.yml` | 手动触发（workflow_dispatch）的发布流程 |
 | `doc/release-policy.md` | 发布流程与版本约束（`AGENTS.md` 强制先读） |
 | `doc/release-2.9.1.md` | 当前版本发布说明（基线 `v2.8.5` / `d119763`） |
-| `doc/CODE_REVIEW-2026-11-23-merge-upstream.md` | 2.8.1 合并的两轴评审记录（历史） |
+| `doc/archive/CODE_REVIEW-2026-11-23-merge-upstream.md` | 2.8.1 合并的两轴评审记录（历史） |
 
 ## 5 条最关键编码约定
 
@@ -102,4 +102,4 @@
 - **旧分支清理**：原 4 个本地 `feat/*` 与 6 个远端旧分支已删除；`origin/CC_vibe_coding`、`origin/docs/agent-onboarding` 的提交已转存为 `archive/CC_vibe_coding`、`archive/docs-agent-onboarding` 标签后删分支。
 - **验证边界**：Windows 全量 `flutter test` 在 2.9.1 记录为 421 通过 / 18 跳过 / 0 失败，但前提是先 `flutter build windows --debug` 并把 `build/windows/x64/runner/Debug` 加入 `PATH`；六平台发布构建、Android SAF 真机读写与迁移、iOS/macOS 书签重启恢复、覆盖升级安装及第三方真实源均未在本地验证，不得表述为通过。
 - **签名材料位置**：`android/venera-release.jks`、`android/key.properties` 位于仓库目录内（已被 `.gitignore` 忽略、未入库），注意勿误提交或复制到别处。
-- 历史问题与复核结论见 `doc/CODE_REVIEW-2026-11-23-merge-upstream.md` 与各 `doc/release-*.md`。
+- 历史问题与复核结论见 `doc/archive/CODE_REVIEW-2026-11-23-merge-upstream.md` 与各 `doc/archive/release-*.md`；当前版本发布说明在 `doc/release-2.9.1.md`。

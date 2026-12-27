@@ -1,4 +1,4 @@
-// Manual, isolated Android crash probe. See doc/issue43-saf-regression-2026-11-06.md.
+// Manual, isolated Android crash probe. See doc/archive/issue43-saf-regression-2026-11-06.md.
 import 'dart:io';
 import 'dart:isolate';
 import 'package:flutter/material.dart';
