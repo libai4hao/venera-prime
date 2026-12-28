@@ -230,6 +230,94 @@ class CopyCancelledException implements Exception {
 
 const _safMetadataChannel = MethodChannel('flutter_saf/metadata');
 
+class SafComicScanResult {
+  const SafComicScanResult({
+    this.invalid = false,
+    this.invalidChapter,
+    this.rootImages = const [],
+    this.chapterFirstImages = const {},
+  });
+
+  final bool invalid;
+  final String? invalidChapter;
+  final List<String> rootImages;
+  final Map<String, String> chapterFirstImages;
+
+  factory SafComicScanResult.fromMap(Map<String, dynamic> map) {
+    final invalid = map['invalid'] == true;
+    if (invalid) {
+      return SafComicScanResult(
+        invalid: true,
+        invalidChapter: map['invalidChapter'] as String?,
+      );
+    }
+    final rootImages = (map['rootImages'] as List?)?.whereType<String>().toList() ?? const [];
+    final chapterFirstImages = <String, String>{};
+    final rawChapters = map['chapterFirstImages'] as Map?;
+    if (rawChapters != null) {
+      rawChapters.forEach((key, value) {
+        if (key is String && value is String && value.isNotEmpty) {
+          chapterFirstImages[key] = value;
+        }
+      });
+    }
+    return SafComicScanResult(
+      rootImages: rootImages,
+      chapterFirstImages: chapterFirstImages,
+    );
+  }
+}
+
+bool _canUseNativeSafMetadata(String path) =>
+    App.isAndroid && path.startsWith('android://') && _usesAppSafOverrides;
+
+bool canScanSafComicDirectory(String path) => _canUseNativeSafMetadata(path);
+
+Future<SafComicScanResult?> scanSafComicDirectory(
+  String path,
+  Set<String> imageExtensions,
+) async {
+  final map = await _safMetadataChannel.invokeMapMethod<String, dynamic>(
+    'scanComicDirectory',
+    {
+      'path': path,
+      'imageExtensions': imageExtensions.toList(growable: false),
+    },
+  );
+  if (map == null) return null;
+  return SafComicScanResult.fromMap(map);
+}
+
+bool canGetSafDirectorySize(String path) => _canUseNativeSafMetadata(path);
+
+Future<int?> getSafDirectorySize(String path) async {
+  final size = await _safMetadataChannel.invokeMethod<num>(
+    'directorySize',
+    path,
+  );
+  return size?.toInt();
+}
+
+Future<int> readDirectorySize(String path) async {
+  if (canGetSafDirectorySize(path)) {
+    final bytes = await getSafDirectorySize(path);
+    if (bytes == null) {
+      throw PathNotFoundException(
+        path,
+        const OSError('SAF directory not found'),
+      );
+    }
+    return bytes;
+  }
+  var bytes = 0;
+  await for (final entity in Directory(
+    path,
+  ).list(recursive: true, followLinks: false)) {
+    if (entity is File) bytes += await entity.length();
+  }
+  return bytes;
+}
+
 Future<void> copyDirectoryToSafNative(
   String srcPath,
   String dstPath, {
@@ -641,6 +729,19 @@ bool get _usesAppSafOverrides => IOOverrides.current is _IOOverrides;
 /// app's own SAF [_IOOverrides].
 bool get hasCustomIOOverrides =>
     IOOverrides.current != null && !_usesAppSafOverrides;
+
+/// Resolve a [File] without synchronous SAF queries when app IO overrides
+/// handle `android://` paths. Returns `null` when an `android://` file cannot
+/// be resolved asynchronously instead of falling back to synchronous `File()`.
+Future<File?> openFileAsyncOrNull(String path) async {
+  if (path.startsWith('file://')) {
+    path = path.substring(7);
+  }
+  if (App.isAndroid && path.startsWith('android://') && _usesAppSafOverrides) {
+    return await AndroidFile.fromPath(path);
+  }
+  return File(path);
+}
 
 /// Resolve a [File] without synchronous SAF queries when app IO overrides
 /// handle `android://` paths.

@@ -476,7 +476,7 @@ class ComicListState extends State<ComicList> {
         } catch (e) {
           if (mounted) {
             setState(() {
-              _error = e.toString();
+              _error = formatUserError(e);
             });
           }
         }

@@ -37,7 +37,7 @@ class _LibraryCatalogPageState extends State<_LibraryCatalogPage> {
           entries = [];
           loading = false;
         });
-        context.showMessage(message: e.toString());
+        context.showMessage(message: formatUserError(e));
       }
     }
   }

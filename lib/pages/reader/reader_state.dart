@@ -141,7 +141,7 @@ class _ReaderState extends State<Reader>
           }
         } catch (error, stack) {
           Log.error('Reload Image', error, stack);
-          if (mounted) context.showMessage(message: error.toString());
+          if (mounted) context.showMessage(message: formatUserError(error));
         }
         return;
       }
@@ -165,7 +165,7 @@ class _ReaderState extends State<Reader>
         await (state as _ComicImageState).reload();
       } catch (error, stack) {
         Log.error('Reload Image', error, stack);
-        if (mounted) context.showMessage(message: error.toString());
+        if (mounted) context.showMessage(message: formatUserError(error));
       }
     }
   }

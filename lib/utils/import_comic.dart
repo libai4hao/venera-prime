@@ -12,6 +12,7 @@ import 'package:venera/foundation/res.dart';
 import 'package:venera/pages/local_restore_conflicts_page.dart';
 import 'package:sqlite3/sqlite3.dart' as sql;
 import 'package:path/path.dart' as path_utils;
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/translations.dart';
 import 'cbz.dart';
@@ -40,11 +41,47 @@ class LocalDownloadsRestore {
   });
 }
 
+class _ImportDialogSession {
+  _ImportDialogSession({bool withProgress = false}) {
+    controller = showLoadingDialog(
+      App.rootContext,
+      allowCancel: true,
+      allowBackground: true,
+      withProgress: withProgress,
+      message: 'Importing'.tl,
+      onCancel: () {
+        cancelled = true;
+      },
+    );
+  }
+
+  bool cancelled = false;
+  late final LoadingDialogController controller;
+}
+
 class ImportComic {
   final String? selectedFolder;
   final bool copyToLocal;
 
-  const ImportComic({this.selectedFolder, this.copyToLocal = true});
+  /// Called right before opening the background loading dialog. Return `false`
+  /// to abort starting the import (for example if the caller already closed the
+  /// import picker dialog while waiting for file selection).
+  final bool Function()? onStarted;
+
+  const ImportComic({
+    this.selectedFolder,
+    this.copyToLocal = true,
+    this.onStarted,
+  });
+
+  _ImportDialogSession? _beginSession({bool withProgress = false}) {
+    if (onStarted?.call() == false) {
+      return null;
+    }
+    final context = App.rootNavigatorKey.currentContext;
+    if (context == null || !context.mounted) return null;
+    return _ImportDialogSession(withProgress: withProgress);
+  }
 
   static Future<void> _libraryWork = Future.value();
 
@@ -64,9 +101,7 @@ class ImportComic {
 
   Future<bool> _exclusive(Future<bool> Function() action) async {
     if (_importing) {
-      showRootMessage(
-        message: 'A comic import is already running'.tl,
-      );
+      showRootMessage(message: 'A comic import is already running'.tl);
       return false;
     }
     _importing = true;
@@ -92,6 +127,7 @@ class ImportComic {
     if (legacyDirectory == null) {
       return false;
     }
+    if (onStarted?.call() == false) return false;
     final result = await restoreLocalDownloads(legacyDirectory);
     final data = result.dataOrNull;
     if (data == null) {
@@ -119,14 +155,17 @@ class ImportComic {
     var cancelled = false;
     LoadingDialogController? controller;
     if (showUi) {
-      controller = showLoadingDialog(
-        App.rootContext,
-        allowBackground: true,
-        message: 'Importing'.tl,
-        onCancel: () {
-          cancelled = true;
-        },
-      );
+      final rootContext = App.rootNavigatorKey.currentContext;
+      if (rootContext != null && rootContext.mounted) {
+        controller = showLoadingDialog(
+          rootContext,
+          allowBackground: true,
+          message: 'Importing'.tl,
+          onCancel: () {
+            cancelled = true;
+          },
+        );
+      }
     }
 
     try {
@@ -205,7 +244,8 @@ class ImportComic {
 
       final adoption = await LocalManager().adoptExistingPath(legacyRoot);
       if (!adoption.success) {
-        final message = adoption.errorMessage ?? 'Failed to change local path'.tl;
+        final message =
+            adoption.errorMessage ?? 'Failed to change local path'.tl;
         controller?.fail(message);
         if (showUi) showRootMessage(message: message);
         return Res.error(message);
@@ -255,8 +295,9 @@ class ImportComic {
     } catch (e, s) {
       controller?.fail(e);
       Log.error('Import Comic', e.toString(), s);
-      if (showUi) showRootMessage(message: e.toString());
-      return Res.error(e.toString());
+      final message = formatUserError(e);
+      if (showUi) showRootMessage(message: message);
+      return Res.error(message);
     } finally {
       controller?.close();
     }
@@ -265,27 +306,24 @@ class ImportComic {
   Future<bool> _cbz() async {
     final file = await selectFile(ext: ['cbz', 'zip', '7z', 'cb7']);
     if (file == null) return false;
-    final rootContext = App.rootNavigatorKey.currentContext;
-    if (rootContext == null || !rootContext.mounted) return false;
-    final controller = showLoadingDialog(
-      rootContext,
-      allowCancel: false,
-      allowBackground: true,
-      message: 'Importing'.tl,
-    );
+    final session = _beginSession();
+    if (session == null) return false;
+    final controller = session.controller;
     try {
       final comic = await CBZ.import(File(file.path));
+      if (session.cancelled) return false;
       return await registerComics(
         {
           selectedFolder: [comic],
         },
         false,
         controller: controller,
+        isCancelled: () => session.cancelled,
       );
     } catch (error, stack) {
       controller.fail(error);
       Log.error('Import Comic', error, stack);
-      showRootMessage(message: error.toString());
+      showRootMessage(message: formatUserError(error));
       return false;
     } finally {
       controller.close();
@@ -296,15 +334,9 @@ class ImportComic {
     final picker = DirectoryPicker();
     final dir = await picker.pickDirectory(directAccess: true);
     if (dir == null) return false;
-    final rootContext = App.rootNavigatorKey.currentContext;
-    if (rootContext == null || !rootContext.mounted) return false;
-    final controller = showLoadingDialog(
-      rootContext,
-      allowCancel: false,
-      allowBackground: true,
-      message: 'Importing'.tl,
-      withProgress: true,
-    );
+    final session = _beginSession(withProgress: true);
+    if (session == null) return false;
+    final controller = session.controller;
     try {
       const supported = ['cbz', 'zip', '7z', 'cb7'];
       final files = (await dir.list().toList())
@@ -313,6 +345,7 @@ class ImportComic {
           .toList();
       final comics = <LocalComic>[];
       for (var i = 0; i < files.length; i++) {
+        if (session.cancelled) return false;
         final file = files[i];
         try {
           comics.add(await CBZ.import(file));
@@ -322,6 +355,7 @@ class ImportComic {
         }
         controller.setProgress((i + 1) / files.length);
       }
+      if (session.cancelled) return false;
       if (comics.isEmpty) {
         controller.addError('No valid comics found'.tl);
         showRootMessage(message: 'No valid comics found'.tl);
@@ -330,6 +364,7 @@ class ImportComic {
         {selectedFolder: comics},
         false,
         controller: controller,
+        isCancelled: () => session.cancelled,
       );
     } catch (error, stack) {
       controller.fail(error);
@@ -349,17 +384,9 @@ class ImportComic {
       return false;
     }
 
-    bool cancelled = false;
-    final rootContext = App.rootNavigatorKey.currentContext;
-    if (rootContext == null || !rootContext.mounted) return false;
-    var controller = showLoadingDialog(
-      rootContext,
-      allowBackground: true,
-      message: 'Importing'.tl,
-      onCancel: () {
-        cancelled = true;
-      },
-    );
+    final session = _beginSession();
+    if (session == null) return false;
+    final controller = session.controller;
 
     sql.Database? openedDatabase;
     try {
@@ -369,7 +396,7 @@ class ImportComic {
         List<LocalComic> imported = [];
         final sourceRoot = path_utils.canonicalize(comicSrc.path);
         for (var comic in comics) {
-          if (cancelled) {
+          if (session.cancelled) {
             return imported;
           }
           final rawDirectory = comic['DIRNAME'];
@@ -413,6 +440,7 @@ class ImportComic {
               ][(log(comic['CATEGORY'] as int) / ln2).floor()],
             ],
             createTime: downloadTime,
+            isCancelled: () => session.cancelled,
           );
           if (comicObj == null) {
             continue;
@@ -434,7 +462,7 @@ class ImportComic {
       );
 
       for (var tag in tags) {
-        if (cancelled) {
+        if (session.cancelled) {
           break;
         }
         var folderName = tag == '' ? '(EhViewer)Default'.tl : '(EhViewer)$tag';
@@ -448,6 +476,9 @@ class ImportComic {
             """, tag == '' ? const [] : [tag]).toList();
 
         var validComics = await validateComics(comicList);
+        if (session.cancelled) {
+          break;
+        }
         imported[folderName] = validComics;
         if (validComics.isNotEmpty &&
             !LocalFavoritesManager().existsFolder(folderName)) {
@@ -462,12 +493,12 @@ class ImportComic {
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      showRootMessage(message: e.toString());
+      showRootMessage(message: formatUserError(e));
       return false;
     } finally {
       openedDatabase?.dispose();
     }
-    if (cancelled) {
+    if (session.cancelled) {
       controller.close();
       return false;
     }
@@ -475,7 +506,7 @@ class ImportComic {
       imported,
       copyToLocal,
       controller: controller,
-      isCancelled: () => cancelled,
+      isCancelled: () => session.cancelled,
     );
   }
 
@@ -485,18 +516,20 @@ class ImportComic {
     if (path == null) {
       return false;
     }
+    final session = _beginSession(withProgress: !single);
+    if (session == null) return false;
+    final controller = session.controller;
     Map<String?, List<LocalComic>> imported = {selectedFolder: []};
-    final rootContext = App.rootNavigatorKey.currentContext;
-    if (rootContext == null || !rootContext.mounted) return false;
-    final controller = showLoadingDialog(
-      rootContext,
-      allowCancel: false,
-      allowBackground: true,
-      message: 'Importing'.tl,
-    );
     try {
       if (single) {
-        var result = await _checkSingleComic(path);
+        var result = await _checkSingleComic(
+          path,
+          isCancelled: () => session.cancelled,
+        );
+        if (session.cancelled) {
+          controller.close();
+          return false;
+        }
         if (result != null) {
           imported[selectedFolder]!.add(result);
         } else {
@@ -505,68 +538,91 @@ class ImportComic {
           return false;
         }
       } else {
-        await for (var entry in path.list()) {
-          if (entry is Directory) {
-            var result = await _checkSingleComic(entry);
-            if (result != null) {
-              imported[selectedFolder]!.add(result);
-            }
+        final entries = (await path.list().toList())
+            .whereType<Directory>()
+            .toList();
+        for (var i = 0; i < entries.length; i++) {
+          if (session.cancelled) break;
+          var result = await _checkSingleComic(
+            entries[i],
+            isCancelled: () => session.cancelled,
+          );
+          if (session.cancelled) break;
+          if (result != null) {
+            imported[selectedFolder]!.add(result);
           }
+          controller.setProgress((i + 1) / entries.length);
         }
       }
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      showRootMessage(message: e.toString());
+      showRootMessage(message: formatUserError(e));
       return false;
     }
-    return registerComics(imported, copyToLocal, controller: controller);
+    if (session.cancelled) {
+      controller.close();
+      return false;
+    }
+    return registerComics(
+      imported,
+      copyToLocal,
+      controller: controller,
+      isCancelled: () => session.cancelled,
+    );
   }
 
   Future<bool> _localDownloads() async {
     var localDir = LocalManager().directory;
     Map<String?, List<LocalComic>> imported = {null: []};
-    bool cancelled = false;
-    var controller = showLoadingDialog(
-      App.rootContext,
-      allowBackground: true,
-      message: 'Importing'.tl,
-      onCancel: () {
-        cancelled = true;
-      },
-    );
+    final session = _beginSession(withProgress: true);
+    if (session == null) return false;
+    final controller = session.controller;
     try {
       if (!await localDir.exists()) {
-        showRootMessage(message: "Local path not found".tl);
-        controller.fail('Local path not found'.tl);
+        if (!session.cancelled) {
+          showRootMessage(message: "Local path not found".tl);
+          controller.fail('Local path not found'.tl);
+        } else {
+          controller.close();
+        }
         return false;
       }
-      await for (var entry in localDir.list()) {
-        if (cancelled) {
-          break;
+      final entries = (await localDir.list().toList())
+          .whereType<Directory>()
+          .toList();
+      for (var i = 0; i < entries.length; i++) {
+        if (session.cancelled) break;
+        final entry = entries[i];
+        if (LocalManager().findByName(entry.name) != null) {
+          Log.info("Import Comic", "Comic already exists: ${entry.name}");
+          controller.setProgress((i + 1) / entries.length);
+          continue;
         }
-        if (entry is Directory) {
-          var stat = await entry.stat();
-          var result = await _checkSingleComic(
-            entry,
-            createTime: validLocalModifiedTime(stat.modified),
-            useRelativePath: true,
-          );
-          if (result != null) {
-            imported[null]!.add(result);
-          }
+        var stat = await entry.stat();
+        if (session.cancelled) break;
+        var result = await _checkSingleComic(
+          entry,
+          createTime: validLocalModifiedTime(stat.modified),
+          useRelativePath: true,
+          isCancelled: () => session.cancelled,
+        );
+        if (session.cancelled) break;
+        if (result != null) {
+          imported[null]!.add(result);
         }
+        controller.setProgress((i + 1) / entries.length);
       }
-      if (!cancelled && imported[null]!.isEmpty) {
+      if (!session.cancelled && imported[null]!.isEmpty) {
         showRootMessage(message: "No valid comics found".tl);
       }
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      showRootMessage(message: e.toString());
+      showRootMessage(message: formatUserError(e));
       return false;
     }
-    if (cancelled) {
+    if (session.cancelled) {
       controller.close();
       return false;
     }
@@ -574,9 +630,32 @@ class ImportComic {
       imported,
       false,
       controller: controller,
-      isCancelled: () => cancelled,
+      isCancelled: () => session.cancelled,
     );
   }
+
+  static const Set<String> _imageExtensions = {
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'gif',
+    'jpe',
+    'avif',
+    'bmp',
+  };
+
+  static bool _isImageFileName(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot < 0) return false;
+    return _imageExtensions.contains(name.substring(dot + 1).toLowerCase());
+  }
+
+  @visibleForTesting
+  Future<LocalComic?> checkSingleComicForTest(
+    Directory directory, {
+    bool Function()? isCancelled,
+  }) => _checkSingleComic(directory, isCancelled: isCancelled);
 
   //Automatically search for cover image and chapters
   Future<LocalComic?> _checkSingleComic(
@@ -589,7 +668,9 @@ class ImportComic {
     bool useRelativePath = false,
     bool checkExistingByName = true,
     bool useMetadata = false,
+    bool Function()? isCancelled,
   }) async {
+    if (isCancelled?.call() == true) return null;
     if (!(await directory.exists())) return null;
     final metadata = useMetadata
         ? await LocalManager().readLocalMetadata(directory)
@@ -599,57 +680,72 @@ class ImportComic {
       Log.info("Import Comic", "Comic already exists: $name");
       return null;
     }
-    bool hasChapters = false;
     var chapters = <String>[];
+    var chapterFirstImages = <String, String>{};
     var coverPath = ''; // relative path to the cover image
     var fileList = <String>[];
-    var rootPageCount = 0;
-    var chapterPageCount = 0;
-    const imageExtensions = {
-      'jpg',
-      'jpeg',
-      'png',
-      'webp',
-      'gif',
-      'jpe',
-      'avif',
-      'bmp',
-    };
-    await for (var entry in directory.list()) {
-      if (entry is Directory) {
-        var chapterHasImages = false;
-        var chapterPages = 0;
-        await for (var file in entry.list()) {
-          if (file is Directory) {
-            Log.info(
-              "Import Comic",
-              "Invalid Chapter: ${entry.name}\nA directory is found in the chapter directory.",
-            );
-            return null;
+    int? pageCount;
+
+    if (canScanSafComicDirectory(directory.path)) {
+      final scan = await scanSafComicDirectory(
+        directory.path,
+        _imageExtensions,
+      );
+      if (isCancelled?.call() == true || scan == null) return null;
+      if (scan.invalid) {
+        Log.info(
+          "Import Comic",
+          "Invalid Chapter: ${scan.invalidChapter}\nA directory is found in the chapter directory.",
+        );
+        return null;
+      }
+      fileList.addAll(scan.rootImages);
+      chapters.addAll(scan.chapterFirstImages.keys);
+      chapterFirstImages.addAll(scan.chapterFirstImages);
+    } else {
+      var rootPageCount = 0;
+      var chapterPageCount = 0;
+      await for (var entry in directory.list()) {
+        if (isCancelled?.call() == true) return null;
+        if (entry is Directory) {
+          var chapterHasImages = false;
+          var chapterPages = 0;
+          String? firstImage;
+          await for (var file in entry.list()) {
+            if (isCancelled?.call() == true) return null;
+            if (file is Directory) {
+              Log.info(
+                "Import Comic",
+                "Invalid Chapter: ${entry.name}\nA directory is found in the chapter directory.",
+              );
+              return null;
+            }
+            if (file is File && _isImageFileName(file.name)) {
+              chapterHasImages = true;
+              firstImage ??= file.name;
+              if (!file.name.toLowerCase().startsWith('cover.')) {
+                chapterPages++;
+              }
+            }
           }
-          if (file is File &&
-              imageExtensions.contains(file.extension.toLowerCase())) {
-            chapterHasImages = true;
-            if (!file.name.toLowerCase().startsWith('cover.')) {
-              chapterPages++;
+          if (chapterHasImages) {
+            chapters.add(entry.name);
+            chapterFirstImages[entry.name] = firstImage!;
+            chapterPageCount += chapterPages;
+          }
+        } else if (entry is File) {
+          if (_isImageFileName(entry.name)) {
+            fileList.add(entry.name);
+            if (!entry.name.toLowerCase().startsWith('cover.')) {
+              rootPageCount++;
             }
           }
         }
-        if (chapterHasImages) {
-          hasChapters = true;
-          chapters.add(entry.name);
-          chapterPageCount += chapterPages;
-        }
-      } else if (entry is File) {
-        if (imageExtensions.contains(entry.extension.toLowerCase())) {
-          fileList.add(entry.name);
-          if (!entry.name.toLowerCase().startsWith('cover.')) {
-            rootPageCount++;
-          }
-        }
       }
+      pageCount = chapters.isNotEmpty ? chapterPageCount : rootPageCount;
     }
 
+    final hasChapters = chapters.isNotEmpty;
     if (fileList.isEmpty && !hasChapters) {
       return null;
     }
@@ -668,22 +764,13 @@ class ImportComic {
       return result == 0 ? naturalCompare(a, b) : result;
     });
     if (hasChapters && coverPath == '') {
-      // use the first image in the first chapter as the cover
-      var firstChapter = Directory('${directory.path}/${chapters.first}');
-      await for (var entry in firstChapter.list()) {
-        if (entry is File &&
-            imageExtensions.contains(entry.extension.toLowerCase())) {
-          coverPath = entry.name;
-          break;
-        }
-      }
+      coverPath = chapterFirstImages[chapters.first] ?? '';
     }
     if (coverPath == '') {
       Log.info("Import Comic", "Invalid Comic: $name\nNo cover image found.");
       return null;
     }
     var directoryPath = useRelativePath ? directory.name : directory.path;
-    final pageCount = hasChapters ? chapterPageCount : rootPageCount;
     return LocalComic(
       id: id ?? '0',
       title: name,
@@ -699,7 +786,7 @@ class ImportComic {
       downloadedChapters: chapters,
       createdAt: createTime ?? DateTime.now(),
       language: metadata?.language,
-      pageCount: pageCount > 0 ? pageCount : null,
+      pageCount: pageCount != null && pageCount > 0 ? pageCount : null,
     );
   }
 
@@ -735,6 +822,7 @@ class ImportComic {
   Future<Map<String?, List<LocalComic>>> _copyComicsToLocalDir(
     Map<String?, List<LocalComic>> comics, {
     LoadingDialogController? controller,
+    bool Function()? isCancelled,
   }) async {
     var destPath = LocalManager().path;
     final canonicalDest = path_utils.canonicalize(destPath);
@@ -746,6 +834,9 @@ class ImportComic {
 
     Map<String?, List<LocalComic>> result = {};
     for (var favoriteFolder in comics.keys) {
+      if (isCancelled?.call() == true) {
+        return result;
+      }
       result[favoriteFolder] = comics[favoriteFolder]!
           .where(isInLocalStorage)
           .toList();
@@ -804,29 +895,34 @@ class ImportComic {
     bool Function()? isCancelled,
     bool showUi = true,
   }) async {
-    controller ??= showUi
-        ? showLoadingDialog(
-            App.rootContext,
-            allowCancel: false,
-            allowBackground: true,
-            message: 'Importing'.tl,
-          )
+    final _ImportDialogSession? defaultSession = controller == null && showUi
+        ? _ImportDialogSession()
         : null;
+    controller ??= defaultSession?.controller;
+    final effectiveIsCancelled =
+        isCancelled ?? (() => defaultSession?.cancelled ?? false);
     try {
-      if (isCancelled?.call() == true) return false;
+      if (effectiveIsCancelled()) return false;
       controller?.setProgress(null);
       if (copy) {
         importedComics = await _copyComicsToLocalDir(
           importedComics,
           controller: controller,
+          isCancelled: effectiveIsCancelled,
         );
       }
-      if (isCancelled?.call() == true) return false;
+      if (effectiveIsCancelled()) return false;
       int importedCount = 0;
-      outer:
       for (var folder in importedComics.keys) {
         for (var comic in importedComics[folder]!) {
-          if (isCancelled?.call() == true) break outer;
+          if (effectiveIsCancelled()) {
+            if (importedCount > 0) {
+              controller?.setMessage(
+                "Imported @a comics".tlParams({'a': importedCount}),
+              );
+            }
+            return false;
+          }
           var id = LocalManager().findValidId(ComicType.local);
           final localRoot = path_utils.canonicalize(LocalManager().path);
           final comicPath = path_utils.canonicalize(comic.baseDir);
@@ -874,9 +970,7 @@ class ImportComic {
       if (showUi) showRootMessage(message: message);
     } catch (e, s) {
       controller?.fail(e);
-      if (showUi) {
-        showRootMessage(message: "Failed to register comics".tl);
-      }
+      if (showUi) showRootMessage(message: "Failed to register comics".tl);
       Log.error("Import Comic", e.toString(), s);
       return false;
     } finally {

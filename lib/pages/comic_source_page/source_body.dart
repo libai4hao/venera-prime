@@ -294,7 +294,7 @@ class _BodyState extends State<_Body> {
       var content = utf8.decode(bytes);
       await addSource(content, fileName);
     } catch (e, s) {
-      showRootMessage(message: e.toString());
+      showRootMessage(message: formatUserError(e));
       Log.error("Add comic source", "$e\n$s");
     }
   }
@@ -333,7 +333,7 @@ class _BodyState extends State<_Body> {
     } catch (e, s) {
       if (cancel) return;
       controller.fail(e);
-      showRootMessage(message: e.toString());
+      showRootMessage(message: formatUserError(e));
       Log.error("Add comic source", "$e\n$s");
     } finally {
       controller.close();
@@ -398,7 +398,7 @@ Future<void> _installSourceFromLibrary(String url, String libraryId) async {
   } catch (e, s) {
     controller.fail(e);
     Log.error("Install comic source", "$e\n$s");
-    showRootMessage(message: e.toString());
+    showRootMessage(message: formatUserError(e));
   } finally {
     controller.close();
   }

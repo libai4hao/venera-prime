@@ -24,6 +24,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -47,6 +48,13 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
   private val pageWriters = ThreadPoolExecutor(
     4,
     4,
+    30L,
+    TimeUnit.SECONDS,
+    LinkedBlockingQueue()
+  ).apply { allowCoreThreadTimeOut(true) }
+  private val sizeWorkers = ThreadPoolExecutor(
+    2,
+    2,
     30L,
     TimeUnit.SECONDS,
     LinkedBlockingQueue()
@@ -95,6 +103,35 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
         } catch (e: Exception) {
           reply.error("list_failed", e.message, null)
         }
+        "directorySize" -> {
+          val path = call.arguments as? String
+          if (path == null) {
+            reply.error("size_failed", "Path is required", null)
+          } else {
+            try {
+              sizeWorkers.execute {
+                try {
+                  reply.success(fileMgr.directorySize(path))
+                } catch (e: Throwable) {
+                  reply.error("size_failed", e.message, null)
+                }
+              }
+            } catch (e: Throwable) {
+              reply.error("size_failed", e.message, null)
+            }
+          }
+        }
+        "scanComicDirectory" -> try {
+          val args = call.arguments as Map<*, *>
+          val path = args["path"] as String
+          @Suppress("UNCHECKED_CAST")
+          val exts = (args["imageExtensions"] as? List<String>)
+            ?.map { it.lowercase(java.util.Locale.ROOT) }
+            ?.toSet() ?: emptySet()
+          reply.success(fileMgr.scanComicDirectory(path, exts))
+        } catch (e: Throwable) {
+          reply.error("scan_failed", e.message, null)
+        }
         "startCopyToSaf" -> try {
           val args = call.arguments as Map<*, *>
           val src = args["src"] as String
@@ -138,6 +175,7 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     metadataChannel.setMethodCallHandler(null)
     pageWriters.shutdown()
+    sizeWorkers.shutdownNow()
     fileMgr.shutdown()
     channel.setMethodCallHandler(null)
   }
@@ -176,6 +214,8 @@ class SAFPathWrapper(private val myContext: Context) {
   private val _handles: HashMap<Int, RefCountUri> = HashMap()
   private val _copyJobs = ConcurrentHashMap<String, CopyJob>()
   private val _copySeq = AtomicInteger(0)
+  @Volatile private var _shutdown = false
+  private val _activeSizePools = ConcurrentHashMap.newKeySet<ExecutorService>()
 
   private data class CopyJob(
     val totalFiles: AtomicInteger = AtomicInteger(0),
@@ -262,6 +302,265 @@ class SAFPathWrapper(private val myContext: Context) {
       }
     }
     return sizes
+  }
+
+  private fun requireValidDocumentName(name: String?): String {
+    if (name.isNullOrEmpty() || name == "." || name == ".." || name.contains("/")) {
+      throw IOException("Invalid document name")
+    }
+    return name
+  }
+
+  private fun isImageDocumentName(name: String, imageExtensions: Set<String>): Boolean {
+    val dot = name.lastIndexOf('.')
+    if (dot < 0) return false
+    val ext = name.substring(dot + 1).lowercase(java.util.Locale.ROOT)
+    return imageExtensions.contains(ext)
+  }
+
+  // Scan a comic directory directly via ContentResolver without allocating
+  // document handles for every file or bouncing each chapter through Dart.
+  fun scanComicDirectory(path: String, imageExtensions: Set<String>): Map<String, Any?>? {
+    require(path.startsWith(mediaTypePrefix))
+    if (_shutdown) return null
+    val comicUri = resolve(path.removePrefix(mediaTypePrefix)) ?: return null
+    if (!isUriDir(comicUri)) return null
+    val resolver = myContext.contentResolver
+    val rootChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+      comicUri,
+      DocumentsContract.getDocumentId(comicUri)
+    )
+    val rootImages = ArrayList<String>()
+    val chapterDirs = ArrayList<kotlin.Pair<String, Uri>>()
+    val rootCursor = resolver.query(
+      rootChildrenUri,
+      arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE
+      ),
+      null,
+      null,
+      null
+    ) ?: throw IOException("Provider did not return children")
+    rootCursor.use { c ->
+      while (c.moveToNext()) {
+        if (_shutdown) return null
+        val docId = c.getString(0) ?: throw IOException("Missing document ID")
+        val name = requireValidDocumentName(c.getString(1))
+        val mime = c.getString(2)
+        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+          chapterDirs.add(
+            name to DocumentsContract.buildDocumentUriUsingTree(comicUri, docId)
+          )
+        } else if (isImageDocumentName(name, imageExtensions)) {
+          rootImages.add(name)
+        }
+      }
+    }
+
+    val invalid = AtomicBoolean(false)
+    val invalidChapter = AtomicReference<String?>(null)
+    val scanError = AtomicReference<Throwable?>(null)
+    val chapterFirstImages = ConcurrentHashMap<String, String>()
+
+    fun scanChapter(chapterName: String, chapterUri: Uri) {
+      if (_shutdown || invalid.get() || scanError.get() != null) return
+      val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+        chapterUri,
+        DocumentsContract.getDocumentId(chapterUri)
+      )
+      val cursor = resolver.query(
+        childUri,
+        arrayOf(
+          DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+          DocumentsContract.Document.COLUMN_MIME_TYPE
+        ),
+        null,
+        null,
+        null
+      ) ?: throw IOException("Provider did not return children for chapter: $chapterName")
+      var firstImage: String? = null
+      cursor.use { c ->
+        while (c.moveToNext()) {
+          if (_shutdown || invalid.get() || scanError.get() != null) return
+          val name = requireValidDocumentName(c.getString(0))
+          val mime = c.getString(1)
+          if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+            invalidChapter.compareAndSet(null, chapterName)
+            invalid.set(true)
+            return
+          }
+          if (firstImage == null && isImageDocumentName(name, imageExtensions)) {
+            firstImage = name
+          }
+        }
+      }
+      firstImage?.let { chapterFirstImages[chapterName] = it }
+    }
+
+    if (chapterDirs.size == 1) {
+      scanChapter(chapterDirs[0].first, chapterDirs[0].second)
+    } else if (chapterDirs.size > 1) {
+      val actualWorkers = minOf(4, chapterDirs.size)
+      val pool = Executors.newFixedThreadPool(actualWorkers)
+      val workQueue = ConcurrentLinkedQueue(chapterDirs)
+      val latch = CountDownLatch(actualWorkers)
+      try {
+        for (i in 0 until actualWorkers) {
+          pool.execute {
+            try {
+              while (!_shutdown && !invalid.get() && scanError.get() == null) {
+                val item = workQueue.poll() ?: break
+                scanChapter(item.first, item.second)
+              }
+            } catch (e: Throwable) {
+              scanError.compareAndSet(null, e)
+            } finally {
+              latch.countDown()
+            }
+          }
+        }
+        latch.await()
+      } finally {
+        pool.shutdownNow()
+      }
+    }
+
+    if (_shutdown) return null
+    scanError.get()?.let { throw it }
+    if (invalid.get()) {
+      return mapOf(
+        "invalid" to true,
+        "invalidChapter" to invalidChapter.get()
+      )
+    }
+    return mapOf(
+      "invalid" to false,
+      "rootImages" to rootImages,
+      "chapterFirstImages" to HashMap(chapterFirstImages)
+    )
+  }
+
+  private fun queryFallbackFileSize(uri: Uri): Long {
+    return try {
+      myContext.contentResolver.openFileDescriptor(uri, "r")?.use {
+        it.statSize.coerceAtLeast(0L)
+      } ?: 0L
+    } catch (_: Exception) {
+      0L
+    }
+  }
+
+  // Sum file sizes recursively via ContentResolver without allocating document
+  // handles or bouncing every file through Dart / SAFTaskWorker.
+  fun directorySize(path: String): Long? {
+    require(path.startsWith(mediaTypePrefix))
+    if (_shutdown) return null
+    val rootUri = resolve(path.removePrefix(mediaTypePrefix)) ?: return null
+    val resolver = myContext.contentResolver
+    if (!isUriDir(rootUri)) {
+      resolver.query(
+        rootUri,
+        arrayOf(DocumentsContract.Document.COLUMN_SIZE),
+        null,
+        null,
+        null
+      )?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) {
+          return c.getLong(0).coerceAtLeast(0L)
+        }
+      }
+      return queryFallbackFileSize(rootUri)
+    }
+
+    val totalBytes = AtomicLong(0L)
+    val error = AtomicReference<Throwable?>(null)
+    val visitedIds = ConcurrentHashMap.newKeySet<String>()
+    visitedIds.add(DocumentsContract.getDocumentId(rootUri))
+    var currentLevel = listOf(rootUri)
+    var pool: ExecutorService? = null
+
+    fun scanDir(dirUri: Uri, nextLevel: ConcurrentLinkedQueue<Uri>) {
+      if (_shutdown || error.get() != null) return
+      val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+        dirUri,
+        DocumentsContract.getDocumentId(dirUri)
+      )
+      val cursor = resolver.query(
+        childUri,
+        arrayOf(
+          DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+          DocumentsContract.Document.COLUMN_MIME_TYPE,
+          DocumentsContract.Document.COLUMN_SIZE
+        ),
+        null,
+        null,
+        null
+      ) ?: throw IOException("Provider did not return children")
+      cursor.use { c ->
+        while (c.moveToNext()) {
+          if (_shutdown || error.get() != null) return
+          val mime = c.getString(1)
+          if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+            val docId = c.getString(0) ?: throw IOException("Missing document ID")
+            if (visitedIds.add(docId)) {
+              nextLevel.add(DocumentsContract.buildDocumentUriUsingTree(dirUri, docId))
+            }
+          } else if (!c.isNull(2)) {
+            totalBytes.addAndGet(c.getLong(2).coerceAtLeast(0L))
+          } else {
+            val docId = c.getString(0) ?: continue
+            val fileUri = DocumentsContract.buildDocumentUriUsingTree(dirUri, docId)
+            totalBytes.addAndGet(queryFallbackFileSize(fileUri))
+          }
+        }
+      }
+    }
+
+    try {
+      while (currentLevel.isNotEmpty() && !_shutdown && error.get() == null) {
+        val nextLevel = ConcurrentLinkedQueue<Uri>()
+        if (currentLevel.size == 1) {
+          scanDir(currentLevel[0], nextLevel)
+        } else {
+          val workerCount = minOf(4, currentLevel.size)
+          val executor = pool ?: Executors.newFixedThreadPool(4).also {
+            pool = it
+            _activeSizePools.add(it)
+            if (_shutdown) it.shutdownNow()
+          }
+          if (_shutdown) break
+          val workQueue = ConcurrentLinkedQueue(currentLevel)
+          val latch = CountDownLatch(workerCount)
+          for (i in 0 until workerCount) {
+            executor.execute {
+              try {
+                while (!_shutdown && error.get() == null) {
+                  val dir = workQueue.poll() ?: break
+                  scanDir(dir, nextLevel)
+                }
+              } catch (e: Throwable) {
+                error.compareAndSet(null, e)
+              } finally {
+                latch.countDown()
+              }
+            }
+          }
+          latch.await()
+        }
+        currentLevel = nextLevel.toList()
+      }
+    } finally {
+      pool?.let {
+        _activeSizePools.remove(it)
+        it.shutdownNow()
+      }
+    }
+
+    if (_shutdown) return null
+    error.get()?.let { throw it }
+    return totalBytes.get()
   }
 
   fun writeNewPage(parent: Int, name: String, bytes: ByteArray) {
@@ -625,6 +924,9 @@ class SAFPathWrapper(private val myContext: Context) {
   }
 
   fun shutdown() {
+    _shutdown = true
+    _activeSizePools.forEach { it.shutdownNow() }
+    _activeSizePools.clear()
     _copyJobs.values.forEach { it.cancelled.set(true) }
     _copyJobs.clear()
     _handles.clear()

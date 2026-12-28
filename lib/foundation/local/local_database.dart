@@ -209,10 +209,14 @@ extension LocalManagerDatabase on LocalManager {
   }
 
   void remove(String id, ComicType comicType) async {
+    final existing = find(id, comicType);
     _db.execute('DELETE FROM comics WHERE id = ? AND comic_type = ?;', [
       id,
       comicType.value,
     ]);
+    if (existing != null) {
+      unawaited(invalidateLocalComicCover(existing));
+    }
     _notifyChanged();
   }
 

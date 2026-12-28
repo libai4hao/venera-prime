@@ -53,7 +53,7 @@ class _AppSettingsState extends State<AppSettings> {
         );
       }
     } catch (error) {
-      if (mounted) context.showMessage(message: error.toString());
+      if (mounted) context.showMessage(message: formatUserError(error));
     }
   }
 
@@ -130,7 +130,7 @@ class _AppSettingsState extends State<AppSettings> {
       }
     } catch (error) {
       if (context.mounted) {
-        context.showMessage(message: error.toString());
+        context.showMessage(message: formatUserError(error));
       }
       return;
     }
@@ -145,7 +145,7 @@ class _AppSettingsState extends State<AppSettings> {
           inspection = await LocalManager().inspectStorageTarget(targetPath);
         } catch (error) {
           if (context.mounted) {
-            context.showMessage(message: error.toString());
+            context.showMessage(message: formatUserError(error));
           }
           return;
         }
@@ -183,7 +183,7 @@ class _AppSettingsState extends State<AppSettings> {
         inspection = await LocalManager().inspectStorageTarget(result);
       } catch (error) {
         if (context.mounted) {
-          context.showMessage(message: error.toString());
+          context.showMessage(message: formatUserError(error));
         }
         return;
       }
@@ -312,7 +312,7 @@ class _AppSettingsState extends State<AppSettings> {
         }
       } catch (error) {
         if (context.mounted) {
-          context.showMessage(message: error.toString());
+          context.showMessage(message: formatUserError(error));
         }
         return;
       }
@@ -376,7 +376,7 @@ class _AppSettingsState extends State<AppSettings> {
     } catch (error) {
       loadingDialog.fail(error);
       if (context.mounted) {
-        context.showMessage(message: error.toString());
+        context.showMessage(message: formatUserError(error));
       }
     } finally {
       loadingDialog.close();
@@ -445,7 +445,7 @@ class _AppSettingsState extends State<AppSettings> {
               }
             } catch (error) {
               if (context.mounted) {
-                context.showMessage(message: error.toString());
+                context.showMessage(message: formatUserError(error));
               }
               return;
             }
@@ -507,6 +507,7 @@ class _AppSettingsState extends State<AppSettings> {
                 ),
               );
               if (cancelled) return;
+              LocalComicsPage.clearSizeCache();
               final message = "Found @found comics, @missing missing".tlParams({
                 'found': result.discovered,
                 'missing': result.missing,
@@ -516,7 +517,7 @@ class _AppSettingsState extends State<AppSettings> {
             } catch (error) {
               loading.fail(error);
               if (context.mounted) {
-                context.showMessage(message: error.toString());
+                context.showMessage(message: formatUserError(error));
               }
             } finally {
               loading.close();
@@ -623,7 +624,7 @@ class _AppSettingsState extends State<AppSettings> {
             } catch (error) {
               controller.fail(error);
               if (context.mounted) {
-                context.showMessage(message: error.toString());
+                context.showMessage(message: formatUserError(error));
               }
             } finally {
               await file?.deleteIgnoreError();

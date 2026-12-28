@@ -40,38 +40,19 @@ extension _LocalComicsPageActions on _LocalComicsPageState {
     _notifyState(() {
       comics = items;
       selectedComics = rebound;
-      _syncSizeCache(items);
+      final isFiltered =
+          keyword.isNotEmpty ||
+          uncategorized ||
+          folder != null ||
+          favoriteFilter != LocalFavoriteFilter.all;
+      final allComics = isFiltered
+          ? LocalManager().getComics(LocalSortType.name)
+          : items;
+      _comicSizeCache.retryFailedAndPrune(allComics);
     });
   }
 
-  void _syncSizeCache(List<LocalComic> items) {
-    final present = <String>{};
-    for (final comic in items) {
-      present.add(comic.baseDir);
-      final signature = _sizeSignature(comic);
-      if (_sizeSignatures[comic.baseDir] != signature) {
-        _sizeSignatures[comic.baseDir] = signature;
-        _sizes.remove(comic.baseDir);
-      }
-    }
-    _sizes.removeWhere((key, _) => !present.contains(key));
-    _sizeSignatures.removeWhere((key, _) => !present.contains(key));
-  }
-
-  Future<int> _size(LocalComic comic) async {
-    try {
-      var bytes = 0;
-      await for (final entity in Directory(
-        comic.baseDir,
-      ).list(recursive: true, followLinks: false)) {
-        if (entity is File) bytes += await entity.length();
-      }
-      return bytes;
-    } catch (e) {
-      Log.warning('Local', 'Failed to measure ${comic.baseDir}: $e');
-      rethrow;
-    }
-  }
+  Future<int> _sizeFutureFor(LocalComic comic) => _comicSizeCache.get(comic);
 
   Future<void> _openComic(LocalComic comic) async {
     await showDialog<void>(

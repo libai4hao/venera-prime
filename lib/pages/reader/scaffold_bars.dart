@@ -221,7 +221,7 @@ extension _ReaderScaffoldBars on _ReaderScaffoldState {
     } catch (e, stackTrace) {
       Log.error("Image Favorite", e, stackTrace);
       if (mounted) {
-        showToast(message: e.toString(), context: context, seconds: 1);
+        showToast(message: formatUserError(e), context: context, seconds: 1);
       }
     }
   }

@@ -177,6 +177,8 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
   bool copyToLocalFolder = true;
 
   bool cancelled = false;
+  bool _started = false;
+  bool _dismissedBeforeStart = false;
 
   @override
   void dispose() {
@@ -206,108 +208,126 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
       "Adopt old download directory".tl,
     ];
 
-    return ContentDialog(
-      dismissible: !loading,
-      title: "Import Comics".tl,
-      content: loading
-          ? SizedBox(
-              width: 600,
-              height: height,
-              child: const Center(child: CircularProgressIndicator()),
-            )
-          : RadioGroup<int>(
-              groupValue: type,
-              onChanged: (value) {
-                setState(() {
-                  type = value ?? type;
-                  if (type >= 5) {
-                    selectedFolder = null;
-                  }
-                });
-              },
-              child: Column(
-                key: key,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(width: 600),
-                  ...List.generate(importMethods.length, (index) {
-                    return RadioListTile<int>(
-                      title: Text(importMethods[index]),
-                      value: index,
-                    );
-                  }),
-                  if (type != 4 && type != 5 && type != 6)
-                    ListTile(
-                      title: Text("Add to favorites".tl),
-                      trailing: Select(
-                        current: selectedFolder,
-                        values: folders,
-                        minWidth: 112,
-                        onTap: (v) {
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && !_started) {
+          _dismissedBeforeStart = true;
+        }
+      },
+      child: ContentDialog(
+        dismissible: true,
+        title: "Import Comics".tl,
+        content: loading
+            ? SizedBox(
+                width: 600,
+                height: height,
+                child: const Center(child: CircularProgressIndicator()),
+              )
+            : RadioGroup<int>(
+                groupValue: type,
+                onChanged: (value) {
+                  setState(() {
+                    type = value ?? type;
+                    if (type >= 5) {
+                      selectedFolder = null;
+                    }
+                  });
+                },
+                child: Column(
+                  key: key,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(width: 600),
+                    ...List.generate(importMethods.length, (index) {
+                      return RadioListTile<int>(
+                        title: Text(importMethods[index]),
+                        value: index,
+                      );
+                    }),
+                    if (type != 4 && type != 5 && type != 6)
+                      ListTile(
+                        title: Text("Add to favorites".tl),
+                        trailing: Select(
+                          current: selectedFolder,
+                          values: folders,
+                          minWidth: 112,
+                          onTap: (v) {
+                            setState(() {
+                              selectedFolder = folders[v];
+                            });
+                          },
+                        ),
+                      ).paddingHorizontal(8),
+                    if (!App.isIOS &&
+                        !App.isMacOS &&
+                        type != 2 &&
+                        type != 3 &&
+                        type != 5 &&
+                        type != 6)
+                      CheckboxListTile(
+                        enabled: true,
+                        title: Text("Copy to app local path".tl),
+                        value: copyToLocalFolder,
+                        onChanged: (v) {
                           setState(() {
-                            selectedFolder = folders[v];
+                            copyToLocalFolder = !copyToLocalFolder;
                           });
                         },
-                      ),
-                    ).paddingHorizontal(8),
-                  if (!App.isIOS &&
-                      !App.isMacOS &&
-                      type != 2 &&
-                      type != 3 &&
-                      type != 5 &&
-                      type != 6)
-                    CheckboxListTile(
-                      enabled: true,
-                      title: Text("Copy to app local path".tl),
-                      value: copyToLocalFolder,
-                      onChanged: (v) {
-                        setState(() {
-                          copyToLocalFolder = !copyToLocalFolder;
-                        });
-                      },
-                    ).paddingHorizontal(8),
-                  const SizedBox(height: 8),
-                  Text(info).paddingHorizontal(24),
-                ],
+                      ).paddingHorizontal(8),
+                    const SizedBox(height: 8),
+                    Text(info).paddingHorizontal(24),
+                  ],
+                ),
               ),
+        actions: [
+          Button.text(
+            child: Row(
+              children: [
+                Icon(
+                  Icons.help_outline,
+                  size: 18,
+                  color: context.colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Text("help".tl),
+              ],
             ),
-      actions: [
-        Button.text(
-          child: Row(
-            children: [
-              Icon(
-                Icons.help_outline,
-                size: 18,
-                color: context.colorScheme.primary,
-              ),
-              const SizedBox(width: 8),
-              Text("help".tl),
-            ],
+            onPressed: () {
+              launchUrlString(
+                "https://github.com/venera-app/venera/blob/master/doc/import_comic.md",
+              );
+            },
+          ).fixWidth(90).paddingRight(8),
+          Button.filled(
+            isLoading: loading,
+            onPressed: selectAndImport,
+            child: Text("Select".tl),
           ),
-          onPressed: () {
-            launchUrlString(
-              "https://github.com/venera-app/venera/blob/master/doc/import_comic.md",
-            );
-          },
-        ).fixWidth(90).paddingRight(8),
-        Button.filled(
-          isLoading: loading,
-          onPressed: selectAndImport,
-          child: Text("Select".tl),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
   void selectAndImport() async {
+    if (loading) return;
     height = key.currentContext!.size!.height;
 
     setState(() {
       loading = true;
     });
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     var importer = ImportComic(
       selectedFolder: selectedFolder,
       copyToLocal: copyToLocalFolder,
+      onStarted: () {
+        if (_dismissedBeforeStart) return false;
+        _started = true;
+        if (mounted && route != null && route.isActive) {
+          navigator.removeRoute(route);
+        }
+        return true;
+      },
     );
     var result = switch (type) {
       0 => await importer.directory(true),

@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:venera/components/background_tasks.dart';
 import 'package:venera/components/components.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/background_tasks.dart';
@@ -470,7 +471,7 @@ Future<void> importNetworkFolder(
           task.update(completed: pages, message: progressMessage(comics.length));
         }
       } catch (error, stack) {
-        task.addError(error.toString());
+        task.addError(formatUserError(error));
         Log.error('Import network favorites', error, stack);
       }
       if (!manager.existsFolder(resultName) ||

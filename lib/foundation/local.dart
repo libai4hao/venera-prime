@@ -14,6 +14,7 @@ import 'package:venera/foundation/background_tasks.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/download_scheduler.dart';
 import 'package:venera/foundation/favorites.dart';
+import 'package:venera/foundation/image_provider/local_cover_cache.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/init.dart';
 import 'package:venera/network/download.dart';

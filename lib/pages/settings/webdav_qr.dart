@@ -95,7 +95,7 @@ Future<bool> _promptAndSyncWebdavAfterQr(
     } catch (e) {
       loading.close();
       if (context.mounted) {
-        context.showMessage(message: e.toString());
+        context.showMessage(message: formatUserError(e));
       }
       return false;
     }
@@ -343,7 +343,7 @@ class _WebdavQrScannerPageState extends State<_WebdavQrScannerPage> {
             controller: controller,
             onDetect: handleDetect,
             onDetectError: (error, stackTrace) {
-              context.showMessage(message: error.toString());
+              context.showMessage(message: formatUserError(error));
             },
           ),
           Align(
