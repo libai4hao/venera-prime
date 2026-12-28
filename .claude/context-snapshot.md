@@ -18,7 +18,7 @@
 | 压缩 / 文档 | `archive`、`zip_flutter`、本地 vendored `flutter_7zip`（固定上游提交 `b333447` 并加边界校验）；CBZ / EPUB / PDF 解析；解压有 canonicalize 目标、符号链接拒绝、大小/条目上限、流式 CRC 与原生写出边界防护；导出备份可选包含应用管理的下载漫画 | `lib/utils/cbz.dart`、`epub.dart`、`archive_security.dart`、`download_backup.dart`、`packages/flutter_7zip/` |
 | 图片 | `photo_view`、自定义 `ImageProvider` 链；AVIF 由 `avif_native` FFI 解码，超长图解码有尺寸上限 | `lib/foundation/image_provider/`、`packages/avif_native/` |
 | 安全 / 平台 | `crypto`、`pointycastle`、`local_auth`、`flutter_saf`；iOS/macOS 接管目录保存 security-scoped bookmark | `pubspec.yaml`、`macos/Runner/AppDelegate.swift` |
-| 测试 | `flutter_test` 单元/组件测试 `test/` 143 个 Dart 文件（含 `test/support/` 12 个）+ `test/native/saf_file_io_test.cpp`；设备集成测试 `integration_test/` 22 个文件 | `test/`、`integration_test/` |
+| 测试 | `flutter_test` 单元/组件测试 `test/` 144 个 Dart 文件（含 `test/support/` 12 个）+ `test/native/saf_file_io_test.cpp`；设备集成测试 `integration_test/` 22 个文件 | `test/`、`integration_test/` |
 | CI / 发布 | GitHub Actions 六平台矩阵、版本校验、Release、AltStore 更新；手动触发的 `dispatch-release.yml`；actions 统一为 Node.js 24 运行时版本（`checkout@v7`、`upload-artifact@v7`、`download-artifact@v8`、`setup-python@v7`、`setup-java@v6`、`action-gh-release@v3`；`subosito/flutter-action@v2` 为 composite action） | `.github/workflows/main.yml`、`dispatch-release.yml`、`tool/` |
 
 ## 架构描述（3 句）
@@ -100,7 +100,7 @@
 2. **错误处理**：跨层返回 `Res<T>`（`Res.error(...)`），不以异常穿透 UI；底层 `try/catch` 后调用 `Log.error("Tag", message, "$e\n$s")`；可重试初始化统一用 `Init` mixin 的 `ensureInit()`；数据库损坏时先重命名为 `.corrupt.<timestamp>` 再重建。
 3. **导航**：不使用命名路由；页面通过构造函数接收参数，统一 `context.to(() => Page())`、`App.rootContext.to()`、`toReplacement()`；全局只维护 root/main 两个 `NavigatorState` Key。
 4. **状态与持久化**：单例 + `ChangeNotifier` + `ListenableBuilder`，不引入第三方状态管理；设置存 JSON（写前 sanitize、`atomicWriteString` 原子落盘），业务数据各自独立 SQLite 文件，原生 sqlite 句柄不跨 isolate 共享。新增 SQLite 列走增量迁移（如本地库 `language` / `page_count`），旧数据首开时回填。
-5. **测试与提交**：单元/组件测试放 `test/<feature>_test.dart`（143 个 Dart 文件），设备级流程放 `integration_test/`（22 个文件），临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir`；提交信息为英文祈使句，发布相关改动必须先读 `doc/release-policy.md`，不得擅自升版或改动既有 Release。PowerShell 脚本（`tool/*.ps1`）需同时兼容 5.1 与 7，默认 dry-run、显式 `-Execute` 才执行。
+5. **测试与提交**：单元/组件测试放 `test/<feature>_test.dart`（144 个 Dart 文件），设备级流程放 `integration_test/`（22 个文件），临时目录统一用 `test/support/temp_cleanup.dart` 的 `deleteTempDir`；提交信息为英文祈使句，发布相关改动必须先读 `doc/release-policy.md`，不得擅自升版或改动既有 Release。PowerShell 脚本（`tool/*.ps1`）需同时兼容 5.1 与 7，默认 dry-run、显式 `-Execute` 才执行。
 
 ## 已知风险指针（2026-12-28 复核）
 
@@ -108,6 +108,6 @@
 - **同步方式**：以后同步上游统一用 `tool/sync-upstream.ps1 -TrackBranch -Merge -Execute -Push`（`-Execute` 只完成本地同步与校验，`-Push` 才推送远端；默认 rebase 模式对上千个本地提交不现实）；dry-run 会用 `git merge-tree --write-tree` 做不改工作区的冲突预检（会在对象库写入临时树对象，不影响索引与工作区）。同步后默认依次执行 `tool/check_fork_invariants.py`、`tool/check_translation.py`、`tool/check_version.py` 与 `flutter analyze`（`-SkipVerify` 可跳过）。上游若再次重写历史，先看 `git merge-base master up/master` 是否回退，冲突失控时改为把 fork 差异整理成小补丁栈重放到新历史上。
 - **历史形态**：因早期多次 rebase，master 相对 `up/master` 多出上千个提交（含等价重放提交，数量随每次提交增长），同步计划会显示「本地待重放 N 个提交」；这只是统计口径，实际以 merge-base 之后的 delta 为准。
 - **旧分支清理**：原 4 个本地 `feat/*` 与 6 个远端旧分支已删除；`origin/CC_vibe_coding`、`origin/docs/agent-onboarding` 的提交已转存为 `archive/CC_vibe_coding`、`archive/docs-agent-onboarding` 标签后删分支。
-- **验证边界**：Windows 全量 `tool/test.ps1 -Native` 在 2.9.1 + `v2.8.8` 提交合入后（2026-12-28）记录为 564 通过 / 4 跳过 / 0 失败（开启 `PRIME_NATIVE_ZIP_TEST=1`，前提是先 `flutter build windows --debug` 并把 `build/windows/x64/runner/Debug` 加入 `PATH`；跳过项为外部更新源配置、Windows symlink 权限与非 Linux 平台门控）；CI `Quality` job（windows-2025）已设置 `PRIME_NATIVE_ZIP_TEST=1`，强制执行 analyze、Windows debug 构建、全量 Flutter 测试（含原生 zip/rhttp 用例）和工具脚本检查。六平台发布构建、Android SAF 真机读写与迁移、iOS/macOS 书签重启恢复、覆盖升级安装及第三方真实源均未在本地验证，不得表述为通过。
+- **验证边界**：Windows 全量 `tool/test.ps1 -Native` 在 2.9.1 + `v2.8.8` 提交合入后（2026-12-28）记录为 566 通过 / 4 跳过 / 0 失败（开启 `PRIME_NATIVE_ZIP_TEST=1`，前提是先 `flutter build windows --debug` 并把 `build/windows/x64/runner/Debug` 加入 `PATH`；跳过项为外部更新源配置、Windows symlink 权限与非 Linux 平台门控）；CI `Quality` job（windows-2025）已设置 `PRIME_NATIVE_ZIP_TEST=1`，强制执行 analyze、Windows debug 构建、全量 Flutter 测试（含原生 zip/rhttp 用例）和工具脚本检查。六平台发布构建、Android SAF 真机读写与迁移、iOS/macOS 书签重启恢复、覆盖升级安装及第三方真实源均未在本地验证，不得表述为通过。
 - **签名材料位置**：`android/venera-release.jks`、`android/key.properties` 位于仓库目录内（已被 `.gitignore` 忽略、未入库），注意勿误提交或复制到别处。
 - 历史问题与复核结论见 `doc/archive/CODE_REVIEW-2026-11-23-merge-upstream.md` 与各 `doc/archive/release-*.md`；上一版本发布说明在 `doc/release-2.9.1.md`。

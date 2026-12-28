@@ -214,12 +214,13 @@ Future<void> copyDirectory(Directory source, Directory destination) async {
   }
 }
 
-typedef CopyProgressCallback = void Function(
-  int completedFiles,
-  int totalFiles,
-  int completedBytes,
-  int totalBytes,
-);
+typedef CopyProgressCallback =
+    void Function(
+      int completedFiles,
+      int totalFiles,
+      int completedBytes,
+      int totalBytes,
+    );
 
 class CopyCancelledException implements Exception {
   const CopyCancelledException();
@@ -236,12 +237,16 @@ class SafComicScanResult {
     this.invalidChapter,
     this.rootImages = const [],
     this.chapterFirstImages = const {},
+    this.rootPageCount = 0,
+    this.chapterPageCount = 0,
   });
 
   final bool invalid;
   final String? invalidChapter;
   final List<String> rootImages;
   final Map<String, String> chapterFirstImages;
+  final int rootPageCount;
+  final int chapterPageCount;
 
   factory SafComicScanResult.fromMap(Map<String, dynamic> map) {
     final invalid = map['invalid'] == true;
@@ -251,7 +256,8 @@ class SafComicScanResult {
         invalidChapter: map['invalidChapter'] as String?,
       );
     }
-    final rootImages = (map['rootImages'] as List?)?.whereType<String>().toList() ?? const [];
+    final rootImages =
+        (map['rootImages'] as List?)?.whereType<String>().toList() ?? const [];
     final chapterFirstImages = <String, String>{};
     final rawChapters = map['chapterFirstImages'] as Map?;
     if (rawChapters != null) {
@@ -264,6 +270,8 @@ class SafComicScanResult {
     return SafComicScanResult(
       rootImages: rootImages,
       chapterFirstImages: chapterFirstImages,
+      rootPageCount: (map['rootPageCount'] as num?)?.toInt() ?? 0,
+      chapterPageCount: (map['chapterPageCount'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -279,10 +287,7 @@ Future<SafComicScanResult?> scanSafComicDirectory(
 ) async {
   final map = await _safMetadataChannel.invokeMapMethod<String, dynamic>(
     'scanComicDirectory',
-    {
-      'path': path,
-      'imageExtensions': imageExtensions.toList(growable: false),
-    },
+    {'path': path, 'imageExtensions': imageExtensions.toList(growable: false)},
   );
   if (map == null) return null;
   return SafComicScanResult.fromMap(map);
@@ -325,11 +330,10 @@ Future<void> copyDirectoryToSafNative(
   bool Function()? isCancelled,
   int concurrency = 6,
 }) async {
-  final opId = await _safMetadataChannel.invokeMethod<String>('startCopyToSaf', {
-    'src': srcPath,
-    'dst': dstPath,
-    'concurrency': concurrency.clamp(1, 8),
-  });
+  final opId = await _safMetadataChannel.invokeMethod<String>(
+    'startCopyToSaf',
+    {'src': srcPath, 'dst': dstPath, 'concurrency': concurrency.clamp(1, 8)},
+  );
   if (opId == null) {
     throw StateError('Failed to start SAF directory copy');
   }

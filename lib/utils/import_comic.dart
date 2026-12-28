@@ -209,7 +209,9 @@ class ImportComic {
           useRelativePath: true,
           checkExistingByName: false,
           useMetadata: true,
+          isCancelled: () => cancelled,
         );
+        if (cancelled) break;
         if (result == null) {
           invalid++;
           continue;
@@ -702,6 +704,9 @@ class ImportComic {
       fileList.addAll(scan.rootImages);
       chapters.addAll(scan.chapterFirstImages.keys);
       chapterFirstImages.addAll(scan.chapterFirstImages);
+      pageCount = scan.chapterFirstImages.isEmpty
+          ? scan.rootPageCount
+          : scan.chapterPageCount;
     } else {
       var rootPageCount = 0;
       var chapterPageCount = 0;
@@ -786,7 +791,7 @@ class ImportComic {
       downloadedChapters: chapters,
       createdAt: createTime ?? DateTime.now(),
       language: metadata?.language,
-      pageCount: pageCount != null && pageCount > 0 ? pageCount : null,
+      pageCount: pageCount > 0 ? pageCount : null,
     );
   }
 

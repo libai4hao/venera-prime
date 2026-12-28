@@ -331,6 +331,7 @@ class SAFPathWrapper(private val myContext: Context) {
       DocumentsContract.getDocumentId(comicUri)
     )
     val rootImages = ArrayList<String>()
+    var rootPageCount = 0
     val chapterDirs = ArrayList<kotlin.Pair<String, Uri>>()
     val rootCursor = resolver.query(
       rootChildrenUri,
@@ -355,6 +356,9 @@ class SAFPathWrapper(private val myContext: Context) {
           )
         } else if (isImageDocumentName(name, imageExtensions)) {
           rootImages.add(name)
+          if (!name.lowercase().startsWith("cover.")) {
+            rootPageCount++
+          }
         }
       }
     }
@@ -363,6 +367,7 @@ class SAFPathWrapper(private val myContext: Context) {
     val invalidChapter = AtomicReference<String?>(null)
     val scanError = AtomicReference<Throwable?>(null)
     val chapterFirstImages = ConcurrentHashMap<String, String>()
+    val chapterPageCount = AtomicInteger(0)
 
     fun scanChapter(chapterName: String, chapterUri: Uri) {
       if (_shutdown || invalid.get() || scanError.get() != null) return
@@ -381,6 +386,7 @@ class SAFPathWrapper(private val myContext: Context) {
         null
       ) ?: throw IOException("Provider did not return children for chapter: $chapterName")
       var firstImage: String? = null
+      var chapterPages = 0
       cursor.use { c ->
         while (c.moveToNext()) {
           if (_shutdown || invalid.get() || scanError.get() != null) return
@@ -391,12 +397,18 @@ class SAFPathWrapper(private val myContext: Context) {
             invalid.set(true)
             return
           }
-          if (firstImage == null && isImageDocumentName(name, imageExtensions)) {
-            firstImage = name
+          if (isImageDocumentName(name, imageExtensions)) {
+            if (firstImage == null) firstImage = name
+            if (!name.lowercase().startsWith("cover.")) {
+              chapterPages++
+            }
           }
         }
       }
-      firstImage?.let { chapterFirstImages[chapterName] = it }
+      firstImage?.let {
+        chapterFirstImages[chapterName] = it
+        chapterPageCount.addAndGet(chapterPages)
+      }
     }
 
     if (chapterDirs.size == 1) {
@@ -438,7 +450,9 @@ class SAFPathWrapper(private val myContext: Context) {
     return mapOf(
       "invalid" to false,
       "rootImages" to rootImages,
-      "chapterFirstImages" to HashMap(chapterFirstImages)
+      "chapterFirstImages" to HashMap(chapterFirstImages),
+      "rootPageCount" to rootPageCount,
+      "chapterPageCount" to chapterPageCount.get()
     )
   }
 
